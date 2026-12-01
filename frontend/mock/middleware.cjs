@@ -1060,11 +1060,14 @@ function handleCreateReportPart(req, res, loginMember, reportId) {
     return sendError(res, 404, 'NOT_FOUND', '이 조의 조원이 아닙니다. id=' + teamMemberId)
   }
 
+  // 순서 번호(sortOrder)는 이 보고서의 마지막 번호 + 1입니다. 새 파트는 맨 뒤에 붙습니다. 응답에는 담지 않습니다.
+  const lastPart = db.get('reportParts').filter({ reportId }).maxBy('sortOrder').value()
   const part = {
     id: nextId(db, 'reportParts'),
     reportId,
     assigneeId: assignee.id,
     title: title.trim(),
+    sortOrder: lastPart ? lastPart.sortOrder + 1 : 1,
     createdAt: nowLocalDateTime(),
     canceledAt: null,
   }
@@ -1073,14 +1076,55 @@ function handleCreateReportPart(req, res, loginMember, reportId) {
   return res.json(toReportPartResponse(db, part))
 }
 
-// GET /reports/{reportId}/parts: 보고서의 파트를 먼저 등록한 것부터 돌려줍니다. 취소된 파트도 빼지 않습니다.
+// 보고서의 파트를 파트 순서(sortOrder, 같으면 id)대로 가져옵니다. 파트 목록과 순서 바꾸기가 함께 씁니다.
+// lodash의 sortBy는 이름을 여럿 주면 앞의 칸으로 먼저 정렬하고, 같으면 다음 칸으로 정렬합니다.
+function findReportPartsInOrder(db, reportId) {
+  return db.get('reportParts').filter({ reportId }).sortBy(['sortOrder', 'id']).value()
+}
+
+// GET /reports/{reportId}/parts: 보고서의 파트를 파트 순서대로 돌려줍니다. 취소된 파트도 빼지 않습니다.
 function handleGetReportParts(req, res, loginMember, reportId) {
   const db = req.app.db
   const report = findReportOrSendError(db, res, reportId)
   if (!report) return
   const team = db.get('teams').find({ id: report.teamId }).value()
   if (!checkTeamAccess(db, res, team, loginMember)) return
-  const parts = db.get('reportParts').filter({ reportId }).sortBy('id').value()
+  const parts = findReportPartsInOrder(db, reportId)
+  return res.json(parts.map((part) => toReportPartResponse(db, part)))
+}
+
+// PUT /reports/{reportId}/part-order: 조장이 파트 순서를 바꿉니다. 검사 순서는 실제 백엔드와 같습니다.
+function handleUpdateReportPartOrder(req, res, loginMember, reportId) {
+  const db = req.app.db
+  // 1. @NotEmpty 검사입니다. 실제 백엔드처럼 권한 검사보다 먼저입니다.
+  const body = readBodyOrSendError(req, res, { partIds: { list: 'integer' } })
+  if (!body) return
+  const { partIds } = body
+  const errors = []
+  checkNotEmpty(errors, 'partIds', partIds)
+  if (sendIfNotValid(res, errors)) return
+  // 2. 여기부터는 Service의 검사입니다.
+  const report = findReportOrSendError(db, res, reportId)
+  if (!report) return
+  const team = db.get('teams').find({ id: report.teamId }).value()
+  if (!checkLeader(db, res, team, loginMember) || !checkRecording(db, res, team)) return
+
+  // 보낸 번호가 이 보고서의 모든 파트(취소된 것 포함)와 한 번씩 맞아야 합니다. 빠짐, 겹침, 다른 보고서의 파트, 없는 번호를 모두 거절합니다.
+  // 개수가 같고, 겹치지 않고, 모두 이 보고서의 파트이면 한 번씩 맞습니다.
+  const reportPartIds = db.get('reportParts').filter({ reportId }).map('id').value()
+  const sentIds = new Set(partIds)
+  const matches = partIds.length === reportPartIds.length
+    && sentIds.size === partIds.length
+    && partIds.every((id) => reportPartIds.includes(id))
+  if (!matches) {
+    return sendError(res, 400, 'INVALID_INPUT', '파트 번호가 이 보고서의 파트와 맞지 않습니다')
+  }
+
+  // 보낸 순서대로 순서 번호를 1부터 다시 매깁니다.
+  partIds.forEach((id, index) => {
+    db.get('reportParts').find({ id }).assign({ sortOrder: index + 1 }).write()
+  })
+  const parts = findReportPartsInOrder(db, reportId)
   return res.json(parts.map((part) => toReportPartResponse(db, part)))
 }
 
@@ -1983,6 +2027,13 @@ function handleRequest(req, res, next) {
     if (reportId === null) return
     if (req.method === 'POST') return handleCreateReportPart(req, res, loginMember, reportId)
     return handleGetReportParts(req, res, loginMember, reportId)
+  }
+
+  const reportPartOrderIdText = matchId(/^\/reports\/([^/]+)\/part-order$/, req.path)
+  if (req.method === 'PUT' && reportPartOrderIdText !== null) {
+    const reportId = parseIdOrSendError(res, 'reportId', reportPartOrderIdText)
+    if (reportId === null) return
+    return handleUpdateReportPartOrder(req, res, loginMember, reportId)
   }
 
   const reportPartCancelIdText = matchId(/^\/report-parts\/([^/]+)\/cancel$/, req.path)

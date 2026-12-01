@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { getMe } from '../api/auth'
-import { cancelReportPart, createReport, createReportPart, createReportPartVersion, getReportPartVersions, getReportParts, getReports } from '../api/reports'
+import { cancelReportPart, createReport, createReportPart, createReportPartVersion, getReportPartVersions, getReportParts, getReports, updateReportPartOrder } from '../api/reports'
 import { getTeam, getTeamMembers } from '../api/teams'
+import { compileReport, findPartsWithoutContent, toMarkdownFileName } from '../compileReport'
 import ConfirmBox from '../components/ConfirmBox'
 import DetailPanel from '../components/DetailPanel'
 import Icon from '../components/Icon'
 import PageError from '../components/PageError'
 import PageLoading from '../components/PageLoading'
+import ReportCompiled from '../components/ReportCompiled'
 import ReportCreateForm from '../components/ReportCreateForm'
 import ReportList from '../components/ReportList'
 import ReportPartCreateForm from '../components/ReportPartCreateForm'
@@ -16,10 +18,12 @@ import ReportPartList from '../components/ReportPartList'
 import ReportPartVersionList from '../components/ReportPartVersionList'
 import ReportPartWriteForm from '../components/ReportPartWriteForm'
 import TopBar from '../components/TopBar'
+import { saveBlob } from '../saveBlob'
 
 // 조의 보고서 화면입니다. 보고서를 고르면 아래에 파트가 열립니다. 목록은 조원과 교수가 보고,
 // 기록 단계에서 보고서 만들기와 파트 등록·취소는 조장이 합니다(서버가 확인합니다).
 // 파트를 열면 그 파트의 판을 불러옵니다. 글은 기록 단계에서 담당 조원이 쓰고, 저장할 때마다 새 판이 됩니다.
+// 조장은 기록 단계에서 파트 순서를 바꿉니다. 합본은 조원과 교수가 모든 단계에서 보고 .md로 내려받습니다.
 function ReportsPage() {
     const { teamId } = useParams()
     const [me, setMe] = useState(null)
@@ -51,6 +55,20 @@ function ReportsPage() {
     // 담당 조원이 쓰고 있는 글입니다. 판을 불러오면 최신 판의 글로 채워서 이어 쓰게 합니다.
     const [draft, setDraft] = useState('')
     const [saving, setSaving] = useState(false)
+    // 파트 순서를 바꾸는 요청 중이면 true입니다.
+    const [moving, setMoving] = useState(false)
+    // 마지막으로 옮긴 파트 { partId, direction }입니다. 파트 목록이 누른 버튼에 focus를 되돌리고 결과를 읽어 줄 때 씁니다.
+    const [lastMove, setLastMove] = useState(null)
+    // 합본을 만들 때 불러온 { 파트 번호: 판 목록(최신부터) }입니다. null은 합본을 열지 않은 상태입니다.
+    // 합본 글은 이 값과 파트 목록으로 계산하므로 state로 두지 않습니다.
+    // 순서를 바꾸거나, 파트를 등록·취소하거나, 글을 저장하면 합본이 낡으므로 닫습니다(null). 다시 "합본 보기"를 누르면 새로 불러옵니다.
+    const [compiledVersions, setCompiledVersions] = useState(null)
+    const [compiling, setCompiling] = useState(false)
+    const [compileError, setCompileError] = useState(null)
+    // 합본 요청의 차례 번호입니다. 합본을 새로 만들거나 닫을 때마다 1 늘립니다.
+    // 불러오는 동안 보고서를 바꾸거나 합본이 닫히면, 늦게 온 옛 응답이 합본을 다시 열지 않게 번호가 같을 때만 반영합니다.
+    // 화면에 그리지 않는 값이라 state 대신 useRef에 둡니다(바꿔도 다시 그리지 않습니다).
+    const compileRequestNo = useRef(0)
 
     useEffect(() => {
         Promise.all([getMe(), getTeam(teamId), getTeamMembers(teamId), getReports(teamId)])
@@ -108,6 +126,8 @@ function ReportsPage() {
         setSelectedPartId(null)
         setConfirmingCancel(false)
         if (openForm === 'part') setOpenForm(null)
+        setLastMove(null)
+        closeCompiled()
     }
 
     // 파트를 오른쪽 상세에 엽니다. 이전 파트의 판과 쓰던 글은 비웁니다.
@@ -156,6 +176,7 @@ function ReportsPage() {
                 setParts([...parts, created])
                 setPartTitle('')
                 setAssigneeId('')
+                closeCompiled()
             })
             .catch((err) => setActionError(err.message))
             .finally(() => setCreating(false))
@@ -169,6 +190,7 @@ function ReportsPage() {
             .then((updated) => {
                 setParts(parts.map((part) => (part.id === updated.id ? updated : part)))
                 setConfirmingCancel(false)
+                closeCompiled()
             })
             .catch((err) => setActionError(err.message))
             .finally(() => setCanceling(false))
@@ -182,9 +204,72 @@ function ReportsPage() {
             .then((created) => {
                 setVersions([created, ...versions])
                 setViewedVersionId(null)
+                closeCompiled()
             })
             .catch((err) => setActionError(err.message))
             .finally(() => setSaving(false))
+    }
+
+    // 파트 하나를 한 칸 위나 아래로 옮깁니다. 새 순서의 번호 배열을 만들어 보내고, 서버가 돌려준 목록으로 파트를 바꿉니다.
+    // direction은 'up' 또는 'down'입니다. 취소된 파트도 목록에 남아 있으므로 함께 보냅니다.
+    function handleMovePart(partId, direction) {
+        const index = parts.findIndex((part) => part.id === partId)
+        const swapIndex = direction === 'up' ? index - 1 : index + 1
+        const partIds = parts.map((part) => part.id)
+        // 두 자리의 번호를 맞바꿉니다. partIds는 새로 만든 배열이라 parts state를 바꾸지 않습니다.
+        partIds[index] = parts[swapIndex].id
+        partIds[swapIndex] = partId
+        setActionError(null)
+        setMoving(true)
+        updateReportPartOrder(selectedReportId, partIds)
+            .then((data) => {
+                setParts(data)
+                setLastMove({ partId, direction })
+                closeCompiled()
+            })
+            .catch((err) => setActionError(err.message))
+            .finally(() => setMoving(false))
+    }
+
+    // 합본을 만듭니다. 취소되지 않은 파트마다 판 목록을 함께 불러와 { 파트 번호: 판 목록 }으로 모읍니다.
+    function handleCompile() {
+        compileRequestNo.current += 1
+        const requestNo = compileRequestNo.current
+        setCompileError(null)
+        setCompiling(true)
+        // 불러오는 동안 빈 합본을 보여 줘서, 낡은 합본이 남아 보이지 않게 합니다.
+        setCompiledVersions({})
+        const activeParts = parts.filter((part) => part.canceledAt === null)
+        Promise.all(activeParts.map((part) => getReportPartVersions(part.id)))
+            .then((versionLists) => {
+                if (requestNo !== compileRequestNo.current) return
+                const byPartId = {}
+                activeParts.forEach((part, index) => {
+                    byPartId[part.id] = versionLists[index]
+                })
+                setCompiledVersions(byPartId)
+            })
+            .catch((err) => {
+                if (requestNo === compileRequestNo.current) setCompileError(err.message)
+            })
+            .finally(() => {
+                if (requestNo === compileRequestNo.current) setCompiling(false)
+            })
+    }
+
+    // 합본을 닫습니다. 파트나 글이 바뀌어 합본이 낡았을 때도 부릅니다. 불러오던 합본 요청의 결과는 버립니다.
+    function closeCompiled() {
+        compileRequestNo.current += 1
+        setCompiling(false)
+        setCompiledVersions(null)
+        setCompileError(null)
+    }
+
+    // 합본 글을 "<보고서 제목>.md" 파일로 저장합니다.
+    function handleDownloadCompiled() {
+        // Blob은 브라우저 안에서 만든 파일 내용입니다. charset=utf-8로 한글이 깨지지 않게 합니다.
+        const blob = new Blob([compiledText], { type: 'text/markdown;charset=utf-8' })
+        saveBlob(blob, toMarkdownFileName(selectedReport.title))
     }
 
     if (loading) return <PageLoading />
@@ -194,8 +279,8 @@ function ReportsPage() {
     const myTeamMember = members.find((member) => member.memberId === me.id)
     const isRecording = team.phase === 'RECORDING'
     const isRecordingLeader = isRecording && myTeamMember !== undefined && myTeamMember.leader
-    // 만들기, 등록, 취소는 서로 끝날 때까지 막습니다. 동시에 끝나면 나중에 끝난 쪽이 옛 배열로 덮어써 먼저 끝난 결과가 사라지기 때문입니다.
-    const busy = creating || canceling
+    // 만들기, 등록, 취소, 순서 바꾸기는 서로 끝날 때까지 막습니다. 동시에 끝나면 나중에 끝난 쪽이 옛 배열로 덮어써 먼저 끝난 결과가 사라지기 때문입니다.
+    const busy = creating || canceling || moving
     const selectedReport = reports.find((report) => report.id === selectedReportId)
     const selectedPart = parts.find((part) => part.id === selectedPartId)
     const detailOpen = openForm !== null || selectedPart !== undefined
@@ -203,6 +288,9 @@ function ReportsPage() {
     const canWrite = isRecording && selectedPart !== undefined && selectedPart.assigneeMemberId === me.id && selectedPart.canceledAt === null
     // 보고 있는 판입니다. 고른 판이 없으면 최신 판(첫 줄)입니다.
     const viewedVersion = versions === null ? undefined : (versions.find((version) => version.id === viewedVersionId) ?? versions[0])
+    // 합본 글과 아직 글이 없는 파트입니다. 합본을 열지 않았으면 쓰지 않습니다.
+    const compiledText = compiledVersions === null ? '' : compileReport(parts, compiledVersions)
+    const partsWithoutContent = compiledVersions === null ? [] : findPartsWithoutContent(parts, compiledVersions)
 
     return (
         <>
@@ -225,11 +313,32 @@ function ReportsPage() {
                             <div className="page-head">
                                 <div>
                                     <h2>{selectedReport.title}의 파트</h2>
-                                    <p>먼저 등록한 파트부터 나옵니다. 합칠 때도 이 순서입니다.</p>
+                                    <p>{isRecordingLeader ? '파트 순서대로 합칩니다. "위로", "아래로"로 순서를 바꿉니다.' : '파트 순서대로 합칩니다. 순서는 조장이 정합니다.'}</p>
                                 </div>
-                                {isRecordingLeader && <button type="button" className="btn" onClick={() => handleOpenForm('part')}><Icon name="plus" />파트 등록</button>}
+                                <div className="row nowrap">
+                                    <button type="button" className="btn" onClick={handleCompile} disabled={compiling}>합본 보기</button>
+                                    {isRecordingLeader && <button type="button" className="btn" onClick={() => handleOpenForm('part')}><Icon name="plus" />파트 등록</button>}
+                                </div>
                             </div>
-                            <ReportPartList parts={parts} selectedId={selectedPartId} onSelect={handleSelectPart} />
+                            <ReportPartList
+                                parts={parts}
+                                selectedId={selectedPartId}
+                                onSelect={handleSelectPart}
+                                canReorder={isRecordingLeader}
+                                onMove={handleMovePart}
+                                moving={busy}
+                                lastMove={lastMove}
+                            />
+                            {compiledVersions !== null && (
+                                <ReportCompiled
+                                    text={compiledText}
+                                    missingParts={partsWithoutContent}
+                                    loading={compiling}
+                                    error={compileError}
+                                    onDownload={handleDownloadCompiled}
+                                    onClose={closeCompiled}
+                                />
+                            )}
                         </>
                     )}
                 </main>

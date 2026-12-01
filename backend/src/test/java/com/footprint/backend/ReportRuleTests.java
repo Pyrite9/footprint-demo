@@ -24,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.not;
@@ -31,7 +32,7 @@ import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// 보고서와 파트 배분(X-12-1), 파트 글쓰기와 판(X-12-2) 규칙을 실제 요청으로 확인합니다. PostgreSQL과 MinIO가 켜져 있어야 합니다.
+// 보고서와 파트 배분(X-12-1), 파트 글쓰기와 판(X-12-2), 파트 순서 바꾸기(X-12-3) 규칙을 실제 요청으로 확인합니다. PostgreSQL과 MinIO가 켜져 있어야 합니다.
 // 시작 데이터의 1조(student01 조장, student02~05 조원)를 씁니다. 시작 데이터에는 보고서가 없습니다.
 // @Transactional: 테스트가 끝나면 데이터베이스 변경을 되돌립니다. 그래서 테스트끼리 서로 영향을 주지 않습니다.
 @SpringBootTest
@@ -42,6 +43,9 @@ class ReportRuleTests {
 
     // 평가 단계 오류의 문장입니다. AssignmentPhaseChecker가 돌려줍니다.
     private static final String EVALUATION_PHASE_MESSAGE = "평가 단계에서는 조 운영과 과정 기록을 바꿀 수 없습니다";
+
+    // 순서 바꾸기에서 보낸 번호가 보고서의 파트와 맞지 않을 때의 문장입니다. ReportService가 돌려줍니다.
+    private static final String PART_ORDER_MISMATCH_MESSAGE = "파트 번호가 이 보고서의 파트와 맞지 않습니다";
 
     private final TestApi api;
     private final TeamRepository teamRepository;
@@ -294,7 +298,7 @@ class ReportRuleTests {
         Team evaluationTeam = teamRepository.findByInviteCode("demo-evaluation-1").orElseThrow();
         List<TeamMember> evaluationMembers = teamMemberRepository.findByTeamIdOrderByIdAsc(evaluationTeam.getId());
         Report report = reportRepository.save(new Report(evaluationTeam, "최종 보고서"));
-        ReportPart part = reportPartRepository.save(new ReportPart(report, evaluationMembers.get(1), "1. 개요"));
+        ReportPart part = reportPartRepository.save(new ReportPart(report, evaluationMembers.get(1), "1. 개요", 1));
         String leader = api.login("student01@example.com");
         String member = api.login("student02@example.com");
         String path = "/teams/" + evaluationTeam.getId() + "/reports";
@@ -414,7 +418,7 @@ class ReportRuleTests {
         Team evaluationTeam = teamRepository.findByInviteCode("demo-evaluation-1").orElseThrow();
         TeamMember assigneeMember = teamMemberRepository.findByTeamIdOrderByIdAsc(evaluationTeam.getId()).get(1);
         Report report = reportRepository.save(new Report(evaluationTeam, "최종 보고서"));
-        ReportPart part = reportPartRepository.save(new ReportPart(report, assigneeMember, "1. 개요"));
+        ReportPart part = reportPartRepository.save(new ReportPart(report, assigneeMember, "1. 개요", 1));
         reportPartVersionRepository.save(new ReportPartVersion(part, 1, "기록 단계에 쓴 글"));
         String assignee = api.login(assigneeMember.getMember().getEmail());
 
@@ -425,6 +429,138 @@ class ReportRuleTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].content").value("기록 단계에 쓴 글"));
+    }
+
+    // 조장이 순서를 바꾸면 새 순서의 목록이 돌아오고, 조원과 교수의 목록도 그 순서입니다. 순서 번호는 응답에 담지 않습니다.
+    @Test
+    void leaderReordersParts() throws Exception {
+        int reportId = createReport("중간 보고서");
+        int first = createPart(reportId, "1. 개요", members.get(0).getId());
+        int second = createPart(reportId, "2. 설계", members.get(1).getId());
+        int third = createPart(reportId, "3. 구현", members.get(2).getId());
+
+        api.put(partOrderPath(reportId), api.login("student01@example.com"), partOrderBody(third, first, second))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", contains(third, first, second)))
+                .andExpect(jsonPath("$[0].sortOrder").doesNotExist());
+
+        for (String email : List.of("student03@example.com", "professor@example.com")) {
+            api.get(partsPath(reportId), api.login(email))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[*].id", contains(third, first, second)));
+        }
+    }
+
+    // 순서를 바꾼 뒤 새로 등록한 파트는 맨 뒤에 붙습니다.
+    @Test
+    void newPartGoesToEndAfterReorder() throws Exception {
+        int reportId = createReport("중간 보고서");
+        int first = createPart(reportId, "1. 개요", members.get(0).getId());
+        int second = createPart(reportId, "2. 설계", members.get(1).getId());
+        api.put(partOrderPath(reportId), api.login("student01@example.com"), partOrderBody(second, first))
+                .andExpect(status().isOk());
+
+        int third = createPart(reportId, "3. 구현", members.get(2).getId());
+
+        api.get(partsPath(reportId), api.login("student01@example.com"))
+                .andExpect(jsonPath("$[*].id", contains(second, first, third)));
+    }
+
+    // 취소된 파트도 목록에 남아 있어서 partIds에 넣어야 합니다. 빼면 400이고, 넣으면 취소된 채로 그 자리에 놓입니다.
+    @Test
+    void canceledPartMustBeInPartIds() throws Exception {
+        String leader = api.login("student01@example.com");
+        int reportId = createReport("중간 보고서");
+        int first = createPart(reportId, "1. 개요", members.get(0).getId());
+        int second = createPart(reportId, "2. 설계", members.get(1).getId());
+        api.post(cancelPath(first), leader, "").andExpect(status().isOk());
+
+        expectBadRequest(api.put(partOrderPath(reportId), leader, partOrderBody(second)), PART_ORDER_MISMATCH_MESSAGE);
+        api.put(partOrderPath(reportId), leader, partOrderBody(second, first))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", contains(second, first)))
+                .andExpect(jsonPath("$[1].canceledAt").isNotEmpty());
+    }
+
+    // 번호가 빠지거나, 겹치거나, 다른 보고서의 파트이거나, 없는 번호이거나, null이면 같은 문장의 400입니다. 순서는 그대로입니다.
+    // 빈 배열과 빠진 칸은 형식 오류의 400입니다. 없는 보고서는 404, 주소의 번호가 숫자가 아니면 400입니다.
+    @Test
+    void wrongPartOrderIsRejected() throws Exception {
+        String leader = api.login("student01@example.com");
+        int reportId = createReport("중간 보고서");
+        int first = createPart(reportId, "1. 개요", members.get(0).getId());
+        int second = createPart(reportId, "2. 설계", members.get(1).getId());
+        int otherReportPart = createPart(createReport("최종 보고서"), "1. 개요", members.get(0).getId());
+        String path = partOrderPath(reportId);
+
+        expectBadRequest(api.put(path, leader, partOrderBody(second)), PART_ORDER_MISMATCH_MESSAGE);
+        expectBadRequest(api.put(path, leader, partOrderBody(second, second)), PART_ORDER_MISMATCH_MESSAGE);
+        expectBadRequest(api.put(path, leader, partOrderBody(second, first, first)), PART_ORDER_MISMATCH_MESSAGE);
+        expectBadRequest(api.put(path, leader, partOrderBody(second, otherReportPart)), PART_ORDER_MISMATCH_MESSAGE);
+        expectBadRequest(api.put(path, leader, partOrderBody(second, 999999)), PART_ORDER_MISMATCH_MESSAGE);
+        expectBadRequest(api.put(path, leader, "{ \"partIds\": [" + second + ", null] }"), PART_ORDER_MISMATCH_MESSAGE);
+        expectBadRequest(api.put(path, leader, "{ \"partIds\": [] }"), "입력값이 올바르지 않습니다. partIds: 비어 있습니다");
+        expectBadRequest(api.put(path, leader, "{}"), "입력값이 올바르지 않습니다. partIds: 비어 있습니다");
+        TestApi.expectError(api.put("/reports/999999/part-order", leader, partOrderBody(first, second)), 404, "NOT_FOUND");
+        TestApi.expectError(api.put("/reports/abc/part-order", leader, partOrderBody(first, second)), 400, "INVALID_INPUT");
+
+        api.get(partsPath(reportId), leader).andExpect(jsonPath("$[*].id", contains(first, second)));
+    }
+
+    // 조장만 순서를 바꿉니다. 담당 조원, 다른 조 학생, 교수는 403이고 순서는 그대로입니다.
+    @Test
+    void onlyLeaderReordersParts() throws Exception {
+        int reportId = createReport("중간 보고서");
+        int first = createPart(reportId, "1. 개요", members.get(1).getId());
+        int second = createPart(reportId, "2. 설계", members.get(1).getId());
+
+        for (String email : List.of("student02@example.com", "student06@example.com", "professor@example.com")) {
+            TestApi.expectError(api.put(partOrderPath(reportId), api.login(email), partOrderBody(second, first)), 403, "FORBIDDEN");
+        }
+        api.get(partsPath(reportId), api.login("student01@example.com")).andExpect(jsonPath("$[*].id", contains(first, second)));
+    }
+
+    // 순서를 바꿔도 파트의 제목, 담당, 등록 시각, 판은 그대로입니다.
+    @Test
+    void reorderKeepsPartContents() throws Exception {
+        String leader = api.login("student01@example.com");
+        int reportId = createReport("중간 보고서");
+        int first = createPart(reportId, "1. 개요", members.get(1).getId());
+        int second = createPart(reportId, "2. 설계", members.get(2).getId());
+        api.post(versionsPath(first), api.login("student02@example.com"), versionBody("개요 글")).andExpect(status().isOk());
+        String createdAt = JsonPath.read(api.get(partsPath(reportId), leader)
+                .andReturn().getResponse().getContentAsString(), "$[0].createdAt");
+
+        api.put(partOrderPath(reportId), leader, partOrderBody(second, first))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[1].id").value(first))
+                .andExpect(jsonPath("$[1].title").value("1. 개요"))
+                .andExpect(jsonPath("$[1].assigneeMemberId").value(members.get(1).getMember().getId()))
+                .andExpect(jsonPath("$[1].createdAt").value(createdAt))
+                .andExpect(jsonPath("$[1].canceledAt").isEmpty());
+        api.get(versionsPath(first), leader)
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].versionNo").value(1))
+                .andExpect(jsonPath("$[0].content").value("개요 글"));
+    }
+
+    // 평가 단계에서는 순서를 바꿀 수 없습니다. 권한 검사가 먼저라 조원은 403입니다. 목록은 그대로 봅니다.
+    // 평가 단계의 조에는 API로 파트를 만들 수 없어서 Repository로 바로 저장해 둡니다.
+    @Test
+    void evaluationPhaseBlocksReorder() throws Exception {
+        Team evaluationTeam = teamRepository.findByInviteCode("demo-evaluation-1").orElseThrow();
+        List<TeamMember> evaluationMembers = teamMemberRepository.findByTeamIdOrderByIdAsc(evaluationTeam.getId());
+        Report report = reportRepository.save(new Report(evaluationTeam, "최종 보고서"));
+        ReportPart first = reportPartRepository.save(new ReportPart(report, evaluationMembers.get(1), "1. 개요", 1));
+        ReportPart second = reportPartRepository.save(new ReportPart(report, evaluationMembers.get(2), "2. 설계", 2));
+        String body = partOrderBody(second.getId().intValue(), first.getId().intValue());
+        String member = api.login("student02@example.com");
+
+        expectBadRequest(api.put(partOrderPath(report.getId()), api.login("student01@example.com"), body), EVALUATION_PHASE_MESSAGE);
+        TestApi.expectError(api.put(partOrderPath(report.getId()), member, body), 403, "FORBIDDEN");
+        api.get(partsPath(report.getId()), member)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", contains(first.getId().intValue(), second.getId().intValue())));
     }
 
     // 400 INVALID_INPUT이고 메시지가 같은지 확인합니다.
@@ -462,6 +598,23 @@ class ReportRuleTests {
     // 파트의 판 저장·목록 주소입니다.
     private String versionsPath(long partId) {
         return "/report-parts/" + partId + "/versions";
+    }
+
+    // 파트 순서 바꾸기 주소입니다.
+    private String partOrderPath(long reportId) {
+        return "/reports/" + reportId + "/part-order";
+    }
+
+    // 파트 순서 바꾸기 요청 body를 만듭니다. 번호를 보낸 순서대로 담습니다.
+    private String partOrderBody(int... partIds) {
+        StringBuilder ids = new StringBuilder();
+        for (int partId : partIds) {
+            if (!ids.isEmpty()) {
+                ids.append(", ");
+            }
+            ids.append(partId);
+        }
+        return "{ \"partIds\": [" + ids + "] }";
     }
 
     // 판 저장 요청 body를 만듭니다. 줄바꿈이 없는 글에만 씁니다.

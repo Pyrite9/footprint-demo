@@ -2991,3 +2991,60 @@ Claude Code가 단위 업무 하나를 끝낼 때마다 오늘 날짜 아래에 
   - 20000자 상한, trim 하지 않는 것, 판 번호를 저장하는 것, 같은 글도 새 판이 되는 것
   - 글쓴이 칸과 판 하나를 가져오는 주소를 두지 않은 것, 저장 알림이 없는 것
   - 화면: 글쓰기 칸을 최신 판의 글로 채워 이어 쓰게 한 것, 저장 뒤에도 글을 남기는 것, 저장 중에는 다른 파트로 옮기지 못하게 한 것, 문구("파트 글(Markdown)", "새 판으로 저장", "N판 (최신)"), 칸 높이 8~24줄과 상세 폭
+
+## 2026.12.01 X-12-3 파트 순서 바꾸기, 합본 미리보기와 `.md` 내려받기
+
+- 무엇: 조장이 보고서의 파트 순서를 바꾸고, 조원과 교수가 합본을 Markdown으로 그려 보고 `.md`로 내려받음
+- 결정:
+  - 순서는 `ReportPart.sortOrder` 칸에 둠(`V7__add_report_part_sort_order.sql`). 기존 행은 보고서마다 id 순서로 1부터 채움. 선택지: 보고서에 번호 배열을 두기(칸 하나지만 파트와 따로 놀 수 있음), 파트에 번호 칸(고름. 목록 조회가 정렬 하나로 끝남)
+  - API는 `PUT /reports/{reportId}/part-order` 하나. body는 그 보고서의 모든 파트 번호를 새 순서대로 담은 `partIds`. 취소된 파트도 목록에 남아 있어서 넣어야 함. 빠짐·겹침·다른 보고서의 파트·없는 번호·null은 모두 400 `파트 번호가 이 보고서의 파트와 맞지 않습니다`. 선택지: 파트 하나를 위·아래로 옮기는 주소(요청은 작지만 화면과 서버의 순서가 어긋났을 때 엉뚱한 줄이 옮겨짐), 전체 순서를 보내기(고름)
+  - 순서 번호는 응답에 담지 않음. 배열의 순서가 파트 순서임
+  - 순서를 바꾼 시각과 이전 순서는 이력으로 남기지 않음. 알림도 없음. 순서는 누가 무엇을 했는지의 기록이 아니라 합본의 배치라서임
+  - 순서 바꾸기가 겹칠 때를 대비해 그 보고서의 파트 행을 id 순서로 모두 잠금(`findWithLockByReportIdOrderByIdAsc`). 파트 등록이 겹쳐 번호가 같아지면 id가 작은 쪽이 먼저임
+  - 합본은 API를 더하지 않고 화면이 만듦(`TODO.md` 1절의 30번 API가 "순서 바꾸기" 하나라서). 취소되지 않은 파트의 최신 판을 파트 순서대로 `\n\n`으로 이음. 쓴 글이 없는 파트는 빠지고 "아직 글이 없는 파트"에 제목만 보임
+  - 합본 글에 보고서 제목, 파트 제목, 담당 이름을 끼워 넣지 않음. 조원이 쓴 글만 그대로 이음("기록을 있는 그대로")
+  - 합본이 낡는 때(순서 변경, 파트 등록·취소, 글 저장, 보고서 바꾸기)에는 합본을 닫음. "합본 보기"를 다시 누르면 새로 불러옴
+  - 새 의존성 `react-markdown` `^10.1.0`(화면). 이유: 합본 미리보기에서 Markdown을 그림. 기본 설정이 원문 HTML을 그리지 않아서 조원이 쓴 글로 script가 실행되지 않음. 플러그인(`rehype-raw`, `remark-gfm`)은 더하지 않음. 그래서 표는 그려지지 않음(표는 한글·Word에서 마무리한다는 X-12 규칙과 맞음). 대안: `marked` + `DOMPurify`(HTML 문자열을 만들어 `dangerouslySetInnerHTML`로 넣어야 해서 초심자가 실수하기 쉬움), 그리지 않고 원문만 보여 주기(X-12-2가 미리보기를 X-12-3으로 미뤘음)
+  - 순서 바꾸기 화면은 줄마다 "위로", "아래로" 버튼. 끌어서 옮기지 않음
+  - 프론트엔드 웹 가이드(`modern-web-guidance`)를 따라 기존 코드와 다르게 만든 곳
+    - `dynamic-sort`: 옮긴 결과를 숨긴 `role="status"` 문단 하나로 한 번만 읽어 줌. 요청 중에 버튼이 막혀 focus가 사라지므로 옮긴 파트의 같은 버튼(끝에 닿았으면 반대 버튼)에 focus를 되돌림. 그래서 `ReportPartList`에 `useRef`와 `useEffect`가 하나 있음("component는 props로 받아 그린다"와 다른 곳)
+  - branch: 관리자 지시(2026.12.01 "멈추지 말고 계속", "로컬에서 커밋만")로 29번이 `dev`에 merge 되기 전에 `feat/report-part-versions` 위에 `feat/report-compile`을 땀. push 하지 않음
+  - 작업 방식: master 세션이 api-draft와 문서를 쓰고, 하위 세션 둘(백엔드 / 가짜 API와 화면, 둘 다 Opus)이 같은 checkout에서 만듦. master가 diff 전문을 읽고 확인을 다시 함
+- 만든·고친 파일:
+  - 새 파일(백엔드): `dto/ReportPartOrderUpdateRequest.java`, `db/migration/V7__add_report_part_sort_order.sql`
+  - 고친 파일(백엔드): `entity/ReportPart.java`(`sortOrder`, `changeSortOrder`), `repository/ReportPartRepository.java`, `service/ReportService.java`(`updatePartOrder`, `createPart`의 번호), `controller/ReportController.java`, `test/.../ReportRuleTests.java`(테스트 7개)
+  - 가짜 API: `frontend/mock/middleware.cjs`(`handleUpdateReportPartOrder`, `findReportPartsInOrder`, 파트의 `sortOrder`)
+  - 새 파일(화면): `src/compileReport.js`, `components/ReportCompiled.jsx`
+  - 고친 파일(화면): `api/reports.js`, `pages/ReportsPage.jsx`, `components/ReportPartList.jsx`, `index.css`(`.cols-report-part-order`, `.btn.sm`, `.missing-parts`, `.markdown`), `package.json`, `package-lock.json`
+  - 문서: `docs/api-draft.md`, `docs/erd.md`, `CLAUDE.md`("업무 규칙"), `TODO.md`, `README.md`, `backend/README.md`
+- 확인:
+  - `gradlew build` 성공. 테스트 247개, 실패 0(`ReportRuleTests` 30개). 백엔드 하위 세션이 돌렸고, master는 같은 입력으로 다시 돌려 `UP-TO-DATE`와 결과 파일의 247/0을 확인함
+  - `frontend`에서 `npm run lint`, `npm run build` 통과(master가 직접 돌림)
+  - 실제 백엔드(빌드한 jar, 개발 DB)와 화면을 함께 띄운 브라우저 확인(master가 직접): 개발 DB에 Flyway가 `V5`~`V7`을 적용함. 조장 계정으로 보고서 1개, 파트 4개, 판 4개, 파트 취소 1건을 만든 뒤 "1. 개요 아래로"를 누르면 목록이 "2. 설계, 1. 개요, 3. 구현, 4. 취소할 파트"가 되고 focus가 같은 버튼에 남음. 합본은 "설계 → 개요" 순서이고 최신 판만 들어감. 취소된 파트는 빠지고 "3. 구현"이 "아직 글이 없는 파트"에 나옴. 글 안의 `<script>`는 글자로만 보임
+  - 같은 자리에서 API 응답: 조원의 순서 바꾸기 403, 번호가 빠진 요청 400(문장 확인), 빈 배열 400 `입력값이 올바르지 않습니다. partIds: 비어 있습니다`
+  - 가짜 API(화면 하위 세션의 보고, `db.json` 복사본): 검사 순서와 문장이 실제와 같음. 순서가 파일에 남고 응답에 `sortOrder`가 없음
+- 확인하지 않은 것:
+  - `.md` 내려받기 버튼을 실제로 눌러 파일이 저장되는지(평가 결과 CSV와 같은 `saveBlob`을 씀)
+  - 조원·교수 계정의 화면(순서 버튼이 없는지는 코드로만 봄), 평가 단계 과제의 화면, 폰 폭
+  - 순서 바꾸기 요청이 겹칠 때(테스트 하나가 트랜잭션 하나라 만들 수 없음)
+- 읽을 때 볼 곳:
+  - `ReportService.updatePartOrder`. 권한 → 단계 → 잠금 → 번호 맞춤 검사 → 1부터 다시 매김. "개수가 같고, 모두 이 보고서의 파트이고, 겹치지 않으면 빠진 것도 없다"는 검사임
+  - `V7`의 `row_number() over (partition by report_id order by id)`. 보고서별로 묶어 1, 2, 3을 붙임
+  - `ReportsPage.handleMovePart`. 번호 배열을 새로 만들어 두 자리만 맞바꿈. `parts` state는 서버가 돌려준 목록으로 교체함
+  - `ReportsPage`의 `compiledVersions`. `null`은 합본을 열지 않음. 합본 글은 `compileReport(parts, compiledVersions)`로 계산해서 state가 아님
+  - `compileRequestNo`(`useRef`). 늦게 온 합본 응답을 버리려는 번호이고 화면에 그리지 않아서 state가 아님
+  - `ReportPartList`의 `useEffect`와 `data-part-id`, `data-direction`. focus를 되돌릴 버튼을 찾음
+- 알려 둘 것:
+  - 개발 DB의 1조에 확인용 보고서 "검수용: 합본 보고서?"와 파트 4개가 남음. 보고서는 지우는 기능이 없어서 지우려면 스키마를 다시 만들어야 함(`backend/README.md` "데이터베이스 스키마")
+  - X-12-2 기록의 "확인하지 않은 것" 중 실제 백엔드와 화면을 함께 띄운 확인, 개발 DB의 `V5`·`V6` 적용은 이번에 함. 글쓰기 화면 자체를 눌러 보지는 않음(판은 API로 저장함)
+  - 같은 파트를 같은 쪽으로 두 번 옮기면 알림 글자가 같아서 화면 읽기 프로그램이 다시 읽지 않을 수 있음. 순서 바꾸기가 실패하면 focus가 사라지고 오류는 위쪽 띠에 나옴
+  - `package-lock.json`이 1200줄 넘게 바뀜. `react-markdown`이 끌어오는 패키지(unified, remark, micromark 등)임
+  - 합본은 파트 수만큼 판 목록 요청을 보냄(판의 본문 전체가 옴). 파트가 많은 보고서에서 느리면 합본 전용 API를 따로 둘 일임
+- 내가 채운 가정:
+  - `sortOrder` 칸으로 순서를 두고 응답에 담지 않는 것, 취소된 파트도 `partIds`에 넣게 한 것
+  - 순서 변경 이력과 알림이 없는 것, 파트 행 잠금
+  - 합본을 화면이 만드는 것, 파트 사이를 빈 줄 하나로 잇는 것, 글이 없는 파트를 빼고 제목만 따로 보여 주는 것, 제목·담당 이름을 끼워 넣지 않는 것
+  - `react-markdown`을 고른 것과 플러그인을 더하지 않은 것(표가 그려지지 않음)
+  - 파일 이름 `<보고서 제목>.md`와 쓸 수 없는 글자를 `_`로 바꾸는 것
+  - 합본이 낡으면 닫는 것, 합본의 "닫기" 버튼
+  - 문구: "합본 보기", "합본 미리보기", ".md 내려받기", "아직 글이 없는 파트", "합본에서 빠졌습니다. 담당 조원이 글을 저장하면 들어갑니다.", "아직 쓴 글이 없습니다.", "파트 순서대로 합칩니다. \"위로\", \"아래로\"로 순서를 바꿉니다.", "파트 순서대로 합칩니다. 순서는 조장이 정합니다.", "<제목> 파트를 위로/아래로 옮겼습니다."

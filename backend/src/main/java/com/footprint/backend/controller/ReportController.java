@@ -2,6 +2,7 @@ package com.footprint.backend.controller;
 
 import com.footprint.backend.dto.ReportCreateRequest;
 import com.footprint.backend.dto.ReportPartCreateRequest;
+import com.footprint.backend.dto.ReportPartOrderUpdateRequest;
 import com.footprint.backend.dto.ReportPartResponse;
 import com.footprint.backend.dto.ReportPartVersionCreateRequest;
 import com.footprint.backend.dto.ReportPartVersionResponse;
@@ -12,6 +13,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -49,10 +51,19 @@ public class ReportController {
         return ReportPartResponse.from(reportService.createPart(reportId, request.title(), request.teamMemberId(), memberId));
     }
 
-    // 보고서의 파트 목록을 먼저 등록한 것부터 돌려줍니다.
+    // 보고서의 파트 목록을 파트 순서대로 돌려줍니다.
     @GetMapping("/reports/{reportId}/parts")
     public List<ReportPartResponse> findParts(@AuthenticationPrincipal Long memberId, @PathVariable Long reportId) {
         return reportService.findParts(reportId, memberId).stream()
+                .map(ReportPartResponse::from)
+                .toList();
+    }
+
+    // 조장이 파트 순서를 바꾸고 새 순서의 파트 목록을 돌려줍니다. 순서 번호는 응답에 담지 않고 배열의 순서로 보여 줍니다.
+    @PutMapping("/reports/{reportId}/part-order")
+    public List<ReportPartResponse> updatePartOrder(@AuthenticationPrincipal Long memberId, @PathVariable Long reportId,
+                                                    @Valid @RequestBody ReportPartOrderUpdateRequest request) {
+        return reportService.updatePartOrder(reportId, request.partIds(), memberId).stream()
                 .map(ReportPartResponse::from)
                 .toList();
     }

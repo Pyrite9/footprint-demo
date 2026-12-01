@@ -110,10 +110,11 @@ erDiagram
         LocalDateTime createdAt "만든 시각 · 서버가 기록"
     }
     REPORT_PART {
-        Long id PK "파트 번호 · 작은 번호부터 합본 순서"
+        Long id PK "파트 번호"
         Long report_id FK "이 파트가 속한 보고서"
         Long assignee_id FK "담당 조원의 조 참여"
         String title "파트 제목 · 등록한 뒤 고치지 않음"
+        int sortOrder "보고서 안의 순서 · 작은 번호부터 목록과 합본 순서. 조장이 바꿈"
         LocalDateTime createdAt "등록 시각 · 서버가 기록"
         LocalDateTime canceledAt "취소 시각 · 서버가 기록. 취소 전에는 null"
     }
@@ -196,7 +197,7 @@ erDiagram
 - `ROLE_HISTORY`는 역할이 바뀔 때마다 한 줄 쌓임. 첫 지정은 이전 역할이 없어서 남기지 않음. 만든 뒤에는 고치거나 지우지 않음
 - `LEADER_HISTORY`는 조장이 바뀔 때마다 한 줄 쌓임. 만든 뒤에는 고치거나 지우지 않음
 - 조장이 조마다 한 명인 것은 DB 제약이 아니라 Service가 지킴. 첫 조장은 과제를 만들 때 `AssignmentService`가 조마다 한 명 넣고, 교체는 `TeamService`가 함. 조장 교체와 역할 지정·변경이 같은 조 행을 잠가 차례로 처리함. 그래서 역할 저장이 옛 `leader` 값을 덮어쓰지 않고, 같은 이전 역할이 이력에 두 줄 남지 않음
-- `REPORT`와 `REPORT_PART`는 X-12-1(보고서와 파트 배분, `V5__create_report_tables.sql`). 파트는 등록한 순서(id)가 합본 순서임. 취소한 파트는 `canceledAt`만 채우고 행은 남김. `REPORT_PART_VERSION`은 X-12-2(파트 글쓰기와 판, `V6__create_report_part_version.sql`). 담당 조원이 저장할 때마다 한 행이고 고치거나 지우지 않음. 판 번호가 가장 큰 행이 최신 판임. `(report_part_id, version_no)` unique 제약은 migration에 둠. 글쓴이 칸은 없음(담당만 쓰고 담당은 바뀌지 않음)
+- `REPORT`와 `REPORT_PART`는 X-12-1(보고서와 파트 배분, `V5__create_report_tables.sql`). 파트는 `sortOrder`(X-12-3, `V7__add_report_part_sort_order.sql`)가 목록과 합본 순서임. 등록할 때 마지막 번호 + 1이고, 조장이 순서를 바꾸면 1부터 다시 매김. 번호가 같으면 id가 작은 쪽이 먼저임. 바뀐 시각과 이전 순서는 남기지 않음. 취소한 파트는 `canceledAt`만 채우고 행은 남김. `REPORT_PART_VERSION`은 X-12-2(파트 글쓰기와 판, `V6__create_report_part_version.sql`). 담당 조원이 저장할 때마다 한 행이고 고치거나 지우지 않음. 판 번호가 가장 큰 행이 최신 판임. `(report_part_id, version_no)` unique 제약은 migration에 둠. 글쓴이 칸은 없음(담당만 쓰고 담당은 바뀌지 않음)
 - `NOTIFICATION`은 조 참여가 아니라 회원을 가리킴. 여러 과제의 알림을 한 목록으로 찾기 때문임. 알림을 만드는 사건 하나에 받는 회원마다 한 줄씩 쌓이고 지우지 않음
 - `REFRESH_TOKEN`은 refresh token 값 하나마다 한 줄. 한 번의 로그인에서 재발급으로 이어진 줄은 같은 묶음(`familyId`)임. 재발급하면 쓴 줄에 쓴 시각을 적고 새 줄을 넣음(교체). 이미 쓴 값이 다시 오면 그 묶음의 줄을 모두 지움(재사용 감지, 인증-3). 로그아웃하면 그 묶음의 줄을 모두 지움. 만료된 줄은 서버가 60분마다 지움. 기록이 아니라 로그인 상태라서 지우는 테이블임(`docs/api-draft.md` "인증")
 - 점수 열은 6개 그대로 저장함. 합계·평균 열은 두지 않음
