@@ -3048,3 +3048,50 @@ Claude Code가 단위 업무 하나를 끝낼 때마다 오늘 날짜 아래에 
   - 파일 이름 `<보고서 제목>.md`와 쓸 수 없는 글자를 `_`로 바꾸는 것
   - 합본이 낡으면 닫는 것, 합본의 "닫기" 버튼
   - 문구: "합본 보기", "합본 미리보기", ".md 내려받기", "아직 글이 없는 파트", "합본에서 빠졌습니다. 담당 조원이 글을 저장하면 들어갑니다.", "아직 쓴 글이 없습니다.", "파트 순서대로 합칩니다. \"위로\", \"아래로\"로 순서를 바꿉니다.", "파트 순서대로 합칩니다. 순서는 조장이 정합니다.", "<제목> 파트를 위로/아래로 옮겼습니다."
+
+## 2026.12.01 X-12-4 기록 열람과 근거 패널에 보고서 기록을 넣음
+
+- 무엇: 기록 열람에 보고서 줄 4종이 나오고, 근거 패널에 그 조원이 맡은 보고서 파트와 판마다의 저장 시각이 나옴. 근거 패널에서 파트를 누르면 글을 읽음. 새 API, 새 테이블, 새 migration 없음
+- 결정:
+  - `TODO.md` 2절 X-12의 "근거 패널에 넣을지"를 정함: 넣음. 평가자가 그 조원이 보고서에 무엇을 썼는지 볼 수 있어야 해서임. 선택지: 넣지 않기(보고서 화면에서 따로 봐야 함), 글까지 응답에 담기(파트마다 20000자 × 판 수라 응답이 커짐), 판 번호와 저장 시각만 담고 글은 기존 판 목록 API로 읽기(고름. 산출물 파일을 기존 API로 내려받는 것과 같은 방식)
+  - 기록 열람의 새 줄: `REPORT_CREATED`, `REPORT_PART_CREATED`, `REPORT_PART_VERSION_SAVED`(판마다 한 줄), `REPORT_PART_CANCELED`. 모든 줄에 `reportId`, `reportPartId`, `reportTitle` 칸을 더함(보고서 줄이 아니면 null). 한 조에 보고서가 여럿이고 파트 제목이 겹칠 수 있어서(중간·최종의 "1. 개요") 보고서 제목을 함께 담음
+  - 보고서 등록 줄은 조원을 담지 않음. 조장이 하지만 누가 했는지 저장하지 않아서임. 파트 등록·취소 줄은 담당 조원을 담음(기여 항목과 같은 방식)
+  - 파트 글 저장 줄에 판 번호, 글, 글자 수를 담지 않음. 파트 순서 바꾸기는 시각을 저장하지 않아서 줄이 없음
+  - 시각이 같을 때: 평가 시작, 조장 교체, 완료확인, 기여 항목, 보고서, 산출물, 역할. 보고서 안에서는 파트 취소 → 파트 글 저장(최근 판부터) → 파트 등록 → 보고서 등록. 기여 항목처럼 기록마다 묶지 않고 조 전체에서 종류별로 차례로 넣음(여러 파트에 걸쳐 시각이 같아도 이 순서를 지키려는 것)
+  - 근거 패널의 판은 조원 단위로 한 번에 조회하고 DTO가 파트별로 나눔(`EvidenceReportPartResponse.from(part, allVersions)`)
+  - 기록 열람의 보고서·파트 이름은 링크가 아니라 굵은 글자임. 보고서 화면이 넘겨받은 번호로 상세를 여는 기능이 없어서임
+  - 새 의존성 없음
+  - 프론트엔드 웹 가이드(`modern-web-guidance`)를 따라 기존 코드와 다르게 만든 곳
+    - `accessibility`(Lists): 근거 패널의 파트 목록과 판 줄을 `<ul>`/`<li>`로 만들고 `role="list"`를 붙임. 전역 CSS가 `list-style: none`이라 Safari가 목록으로 읽지 않기 때문임
+    - `html`: 새 `<time>`에 `dateTime`을 붙임
+  - 작업 방식: master 세션이 api-draft와 문서를 쓰고, Agent 도구 subagent 둘(백엔드 / 가짜 API와 화면, 둘 다 Opus)이 같은 checkout에서 만듦. 하위 세션 도구가 이 턴에 막혀서(관리자가 Remote Control) "세션 운영" 절대로 subagent로 바꿈. master가 diff 전문을 읽고 확인을 다시 함
+  - branch: `feat/report-compile` 위에 `feat/report-records`. push 하지 않음(관리자 지시 "로컬에서 커밋만")
+- 만든·고친 파일:
+  - 새 파일(백엔드): `dto/EvidenceReportPartResponse.java`, `dto/EvidenceReportPartVersionResponse.java`
+  - 고친 파일(백엔드): `dto/RecordResponse.java`(칸 3개, `addReportRows`), `dto/EvidenceResponse.java`, `service/RecordService.java`, `service/TeamRecords.java`, `service/EvidenceService.java`, `service/TeamMemberEvidence.java`, `repository/ReportPartRepository.java`, `repository/ReportPartVersionRepository.java`, `test/.../RecordRuleTests.java`(2개), `test/.../EvidenceRuleTests.java`(2개)
+  - 가짜 API: `frontend/mock/middleware.cjs`(`toReportRecordRows`, `toEvidenceReportPartResponse`, `toRecordRow`의 칸 3개)
+  - 고친 파일(화면): `format.js`(종류 이름 4개), `components/RecordRow.jsx`, `components/EvidencePanel.jsx`("맡은 보고서 파트"), `components/EvidenceSidePanel.jsx`(파트 상세), `pages/EvaluationPage.jsx`, `pages/EvaluationResultsPage.jsx`(판 불러오기), `index.css`(`.evidence-parts`, `.part-versions`)
+  - 문서: `docs/api-draft.md`, `CLAUDE.md`("업무 규칙"), `TODO.md`, `README.md`, `backend/README.md`, `frontend/README.md`
+- 확인:
+  - `gradlew build` 성공. 테스트 251개, 실패 0. 백엔드 subagent가 돌렸고, master는 같은 입력으로 다시 돌려 `UP-TO-DATE`와 결과 파일의 251/0을 확인함
+  - `frontend`에서 `npm run lint`, `npm run build` 통과(master가 직접 돌림)
+  - 실제 백엔드(빌드한 jar, 개발 DB)와 화면(master가 직접): 1조의 전체 기록에 파트 취소 → 글 저장 4줄 → 파트 등록 4줄 → 보고서 등록 순으로 나오고 파트 줄에 보고서 제목이 붙음. 교수 계정의 근거 패널 응답에 맡은 파트 2개(취소된 것 포함)와 `versions`(글 없음)가 옴. 보고서가 아닌 줄의 새 칸 셋은 null
+  - 가짜 API(화면 subagent의 보고, `db.json` 복사본): 새 줄 4종의 칸과 순서, 다른 조의 보고서가 섞이지 않음, `reportParts`의 모양
+- 확인하지 않은 것:
+  - 근거 패널 화면의 "맡은 보고서 파트" 구역과 파트 상세(판 바꾸기). 평가 단계의 조에는 API로 파트를 만들 수 없어서 개발 DB에 볼 데이터가 없음. 응답과 코드로만 봄
+  - 조원별 보기에서 보고서 등록 줄이 빠지는지(코드로만 봄. 평가 시작 줄과 같은 방식)
+- 읽을 때 볼 곳:
+  - `RecordResponse.addReportRows`. 넣는 순서가 곧 시각이 같을 때의 순서임. 마지막 `rows.sort`가 같은 시각의 순서를 바꾸지 않는 데 기댐
+  - `RecordResponse` 생성자의 끝 `null, null, null`이 새 칸 셋(`reportId`, `reportPartId`, `reportTitle`)임
+  - `EvidenceReportPartResponse.from`. 조원의 판 전체에서 이 파트의 판만 고름
+  - 두 page의 `selectedRecord`에 `useEffect`가 둘 걸려 있고 `type`으로 서로를 피함(완료확인용은 `reportPart`면 return, 판용은 `reportPart`가 아니면 return)
+  - `EvidenceSidePanel`의 `viewedVersion`. 고른 판이 없으면 최신 판을 보여 주는 계산값이라 state가 아님
+- 알려 둘 것:
+  - 판을 불러오다 실패하면 "판을 불러오는 중입니다."가 남고 오류는 위쪽 띠에 나옴(보고서 화면과 같음)
+  - `EvaluationPage`와 `EvaluationResultsPage`에 같은 `useEffect`와 state 2개가 똑같이 들어감. 기존 완료확인 이력도 두 page에 똑같이 있어서 같은 방식으로 둠
+- 문서·기존 코드와 어긋난 것(고치지 않음):
+  - 가이드와 다른 기존 코드: `ReportPartVersionList`의 `<ul className="version-list">`에 `role="list"`가 없음. `RecordRow`, `EvidencePanel`의 다른 구역, `EvidenceConfirmationList`의 `<time>`에 `dateTime`이 없음
+- 내가 채운 가정:
+  - 근거 패널에 보고서 파트를 넣는 것과 글 없이 판 번호·저장 시각만 담는 것
+  - 새 줄 4종의 이름과 새 칸 3개, 보고서 등록 줄에 조원이 없는 것, 판 번호를 줄에 담지 않는 것, 시각이 같을 때의 순서
+  - 문구: "보고서 등록", "담당 보고서 파트 등록", "보고서 파트 글 저장", "담당 보고서 파트 취소", "보고서 “<제목>”", "맡은 보고서 파트", "맡은 보고서 파트가 없습니다.", "아직 쓴 글이 없습니다.", "N판 · 저장 시각", "보고서 “<제목>”의 파트입니다."

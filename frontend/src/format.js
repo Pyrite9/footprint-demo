@@ -83,7 +83,7 @@ export const CONTRIBUTION_STATUS_PILLS = {
   '취소됨': 'gray',
 }
 
-// 기록 열람의 줄 종류마다 보여 줄 이름입니다. 기여 항목의 등록과 취소는 조장이 하지만 줄의 이름은 담당 조원이라서 "담당"을 붙입니다.
+// 기록 열람의 줄 종류마다 보여 줄 이름입니다. 기여 항목과 보고서 파트의 등록과 취소는 조장이 하지만 줄의 이름은 담당 조원이라서 "담당"을 붙입니다.
 export const RECORD_TYPE_LABELS = {
   DELIVERABLE_UPLOADED: '산출물 업로드',
   DELIVERABLE_DELETED: '산출물 삭제',
@@ -96,6 +96,10 @@ export const RECORD_TYPE_LABELS = {
   ROLE_CHANGED: '역할 변경',
   LEADER_CHANGED: '조장으로 교체',
   EVALUATION_STARTED: '평가 시작. 기록 단계에서 평가 단계로 바뀜',
+  REPORT_CREATED: '보고서 등록',
+  REPORT_PART_CREATED: '담당 보고서 파트 등록',
+  REPORT_PART_VERSION_SAVED: '보고서 파트 글 저장',
+  REPORT_PART_CANCELED: '담당 보고서 파트 취소',
 }
 
 // 알림 종류마다 보여 줄 이름입니다. 값은 서버의 NotificationType과 같습니다.

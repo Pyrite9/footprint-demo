@@ -1219,7 +1219,15 @@ cookie의 refresh token을 서버에서 지움. 요청 body와 `Authorization` h
     { "id": 1, "deliverable": { "id": 3, "fileName": "최종 보고서.txt" }, "contribution": null, "confirmerMemberId": 2,
       "confirmerName": "김민준", "confirmedAt": "2026-11-13T21:00:00", "canceledAt": null }
   ],
-  "givenConfirmations": []
+  "givenConfirmations": [],
+  "reportParts": [
+    { "id": 4, "reportId": 1, "reportTitle": "중간 보고서", "title": "3. 구현", "assigneeMemberId": 3, "assigneeName": "이서연",
+      "createdAt": "2026-11-25T14:05:10", "canceledAt": null,
+      "versions": [
+        { "id": 9, "versionNo": 2, "createdAt": "2026-12-01T15:20:41" },
+        { "id": 7, "versionNo": 1, "createdAt": "2026-12-01T14:58:03" }
+      ] }
+  ]
 }
 ```
 
@@ -1228,7 +1236,9 @@ cookie의 refresh token을 서버에서 지움. 요청 body와 `Authorization` h
 - `receivedConfirmations`: 이 조원의 기록에 다른 조원이 남긴 완료확인
 - `givenConfirmations`: 이 조원이 다른 조원의 기록에 남긴 완료확인
 - 완료확인의 `deliverable`, `contribution`은 위 두 목록과 같은 모양의 기록 전체임(위 예시는 줄임). 둘 중 하나만 값이 있고 나머지는 null임. 취소된 확인도 `canceledAt`과 함께 나옴
-- 네 목록 모두 최근 것부터임. 기록이 없으면 `[]`임
+- `reportParts`: 이 조원이 맡은 보고서 파트(X-12-4, 2026.12.01). 파트 목록의 한 줄에 `reportId`, `reportTitle`, `versions`를 더한 모양임. 취소된 파트도 `canceledAt`과 함께 나옴
+  - `versions`: 그 파트에 저장한 판의 번호와 저장 시각. 최근 판부터임. 글(`content`)은 담지 않음. 글은 화면이 판 목록(`GET /report-parts/{partId}/versions`)으로 불러옴. 쓴 글이 없으면 `[]`
+- 다섯 목록 모두 최근 것부터임. 기록이 없으면 `[]`임
 
 | 상태 | code | 언제 |
 |---|---|---|
@@ -1241,7 +1251,8 @@ cookie의 refresh token을 서버에서 지움. 요청 body와 `Authorization` h
 서버 쪽 규칙
 - 건수, 합계, 점수를 담지 않음. 기록을 있는 그대로 돌려줌
 - 동료평가와 임시 저장은 담지 않음
-- 파일 내려받기와 기록별 완료확인 이력은 기존 API를 씀
+- 파일 내려받기와 기록별 완료확인 이력, 파트의 글은 기존 API를 씀
+- 보고서 파트의 글자 수와 판의 개수를 담지 않음. 조장이 한 보고서 등록, 파트 순서 바꾸기는 담지 않음
 
 ---
 
@@ -1263,6 +1274,15 @@ cookie의 refresh token을 서버에서 지움. 요청 body와 `Authorization` h
 ]
 ```
 
+위 예시는 줄였음. 줄마다 `reportId`, `reportPartId`, `reportTitle` 칸이 더 있음(X-12-4, 2026.12.01). 보고서 줄이 아니면 셋 다 null임
+
+```json
+{ "type": "REPORT_PART_VERSION_SAVED", "occurredAt": "2026-12-01T15:20:41", "teamMemberId": 12, "memberName": "이서연",
+  "targetTeamMemberId": null, "targetMemberName": null, "title": "3. 구현", "roleName": null,
+  "previousRoleName": null, "deliverableId": null, "contributionId": null,
+  "reportId": 1, "reportPartId": 4, "reportTitle": "중간 보고서" }
+```
+
 | `type` | 뜻 | `teamMemberId` | `target...` | `title` | `roleName` |
 |---|---|---|---|---|---|
 | `DELIVERABLE_UPLOADED` | 산출물 업로드 | 올린 조원 | | 파일 이름 | 올릴 때의 역할명 |
@@ -1276,13 +1296,20 @@ cookie의 refresh token을 서버에서 지움. 요청 body와 `Authorization` h
 | `ROLE_CHANGED` | 역할 변경 | 그 조원 | | | 새 역할. 이전 역할은 `previousRoleName` |
 | `LEADER_CHANGED` | 조장 교체 | 새 조장 | 이전 조장 | | |
 | `EVALUATION_STARTED` | 평가 시작 | 없음 | | | |
+| `REPORT_CREATED` | 보고서 등록(X-12-4) | 없음 | | 보고서 제목 | |
+| `REPORT_PART_CREATED` | 보고서 파트 등록(X-12-4) | 담당 조원 | | 파트 제목 | |
+| `REPORT_PART_VERSION_SAVED` | 파트 글 저장(X-12-4). 판마다 한 줄 | 담당 조원 | | 파트 제목 | |
+| `REPORT_PART_CANCELED` | 보고서 파트 취소(X-12-4) | 담당 조원 | | 파트 제목 | |
 
+- `reportId`, `reportTitle`: 보고서 줄 네 가지에 있음. `reportPartId`: 파트 줄 세 가지에 있음. 그 밖에는 null임
+- 보고서 등록은 조장이 하지만 누가 했는지 저장하지 않아서 조원을 담지 않음. 파트의 등록과 취소도 조장이 하지만 같은 이유로 담당 조원을 담음
+- 파트 글 저장 줄에 판 번호, 글, 글자 수를 담지 않음. 파트 순서 바꾸기는 시각을 저장하지 않아서 담지 않음
 - `occurredAt`: 그 일이 일어난 시각. 모두 서버가 저장한 값임
 - `teamMemberId`, `targetTeamMemberId`: 조원 목록(`GET /teams/{teamId}/members`)의 `id`임. 화면의 조원별 보기가 이 값으로 고름
 - `deliverableId`, `contributionId`: 줄의 기록 번호. 산출물과 완료확인, 기여 항목과 완료확인의 줄에 있음. 그 밖에는 null임
 - 값이 없는 칸은 null임. 칸을 빼지 않음. 기록이 없으면 `[]`임
 - 기여 항목의 등록과 취소는 조장이 하지만 누가 했는지 저장하지 않아서 담당 조원을 담음
-- 시각이 같으면 평가 시작, 조장 교체, 완료확인, 기여 항목, 산출물, 역할 순임. 한 기록 안에서는 나중 단계가 위임
+- 시각이 같으면 평가 시작, 조장 교체, 완료확인, 기여 항목, 보고서, 산출물, 역할 순임. 한 기록 안에서는 나중 단계가 위임. 보고서는 파트 취소, 파트 글 저장(최근 판부터), 파트 등록, 보고서 등록 순임
 
 | 상태 | code | 언제 |
 |---|---|---|

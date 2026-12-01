@@ -1538,12 +1538,33 @@ function handleGetEvidence(req, res, loginMember, teamId, teamMemberId) {
   const confirmations = db.get('confirmations').sortBy('id').reverse().value()
   const received = confirmations.filter((confirmation) => myDeliverableIds.includes(confirmation.deliverableId) || myContributionIds.includes(confirmation.contributionId))
   const given = confirmations.filter((confirmation) => confirmation.confirmerId === teamMemberId)
+  const reportParts = db.get('reportParts').filter({ assigneeId: teamMemberId }).sortBy('id').reverse().value()
   return res.json({
     deliverables: deliverables.map((deliverable) => toDeliverableResponse(db, deliverable)),
     contributions: contributions.map((contribution) => toContributionResponse(db, contribution)),
     receivedConfirmations: received.map((confirmation) => toEvidenceConfirmationResponse(db, confirmation)),
     givenConfirmations: given.map((confirmation) => toEvidenceConfirmationResponse(db, confirmation)),
+    reportParts: reportParts.map((part) => toEvidenceReportPartResponse(db, part)),
   })
+}
+
+// 근거 패널의 보고서 파트 한 건입니다. 실제 EvidenceReportPartResponse와 같습니다.
+// 파트 목록의 한 줄에 보고서 번호와 제목, 판의 번호와 저장 시각(최근 판부터)을 더합니다. 판의 글(content)은 담지 않습니다.
+function toEvidenceReportPartResponse(db, part) {
+  const { id, title, assigneeMemberId, assigneeName, createdAt, canceledAt } = toReportPartResponse(db, part)
+  const report = db.get('reports').find({ id: part.reportId }).value()
+  const versions = db.get('reportPartVersions').filter({ partId: part.id }).sortBy('versionNo').reverse().value()
+  return {
+    id,
+    reportId: report.id,
+    reportTitle: report.title,
+    title,
+    assigneeMemberId,
+    assigneeName,
+    createdAt,
+    canceledAt,
+    versions: versions.map((version) => ({ id: version.id, versionNo: version.versionNo, createdAt: version.createdAt })),
+  }
 }
 
 // 기록 열람의 한 줄을 만듭니다. 실제 RecordResponse와 같은 모양이고 값이 없는 칸은 null입니다.
@@ -1560,6 +1581,9 @@ function toRecordRow(type, occurredAt, values) {
     previousRoleName: null,
     deliverableId: null,
     contributionId: null,
+    reportId: null,
+    reportPartId: null,
+    reportTitle: null,
     ...values,
   }
 }
@@ -1601,6 +1625,33 @@ function toContributionRecordRows(db, contribution) {
   if (contribution.canceledAt !== null) rows.push(toRecordRow('CONTRIBUTION_CANCELED', contribution.canceledAt, values))
   if (contribution.reportedAt !== null) rows.push(toRecordRow('CONTRIBUTION_REPORTED', contribution.reportedAt, values))
   rows.push(toRecordRow('CONTRIBUTION_CREATED', contribution.createdAt, values))
+  return rows
+}
+
+// 한 조의 보고서 줄입니다. 실제 RecordResponse처럼 조 전체에서 파트 취소 → 파트 글 저장(최근 판부터) → 파트 등록 → 보고서 등록 순으로 넣습니다. 각 종류 안에서는 최근 것부터입니다.
+// 보고서 등록은 누가 했는지 저장하지 않아서 조원 칸이 비어 있습니다. 파트의 등록과 취소는 조장이 하지만 같은 이유로 담당 조원을 담습니다.
+function toReportRecordRows(db, teamId) {
+  const reports = db.get('reports').filter({ teamId }).sortBy('id').reverse().value()
+  const reportIds = reports.map((report) => report.id)
+  const parts = db.get('reportParts').sortBy('id').reverse().value().filter((part) => reportIds.includes(part.reportId))
+  const partIds = parts.map((part) => part.id)
+  const versions = db.get('reportPartVersions').sortBy('id').reverse().value().filter((version) => partIds.includes(version.partId))
+  // 파트 한 건의 줄 칸입니다. 담당 조원, 파트 제목, 보고서 번호와 제목, 파트 번호를 담습니다.
+  const partValuesOf = (part) => {
+    const report = reports.find((item) => item.id === part.reportId)
+    return { ...memberCellsOf(db, part.assigneeId), title: part.title, reportId: report.id, reportPartId: part.id, reportTitle: report.title }
+  }
+  const rows = []
+  parts
+    .filter((part) => part.canceledAt !== null)
+    .forEach((part) => rows.push(toRecordRow('REPORT_PART_CANCELED', part.canceledAt, partValuesOf(part))))
+  // 판 번호와 글은 줄에 담지 않습니다. 판마다 한 줄이고, id가 클수록 나중에 저장한 판입니다.
+  versions.forEach((version) => {
+    const part = parts.find((item) => item.id === version.partId)
+    rows.push(toRecordRow('REPORT_PART_VERSION_SAVED', version.createdAt, partValuesOf(part)))
+  })
+  parts.forEach((part) => rows.push(toRecordRow('REPORT_PART_CREATED', part.createdAt, partValuesOf(part))))
+  reports.forEach((report) => rows.push(toRecordRow('REPORT_CREATED', report.createdAt, { title: report.title, reportId: report.id, reportTitle: report.title })))
   return rows
 }
 
@@ -1659,6 +1710,7 @@ function handleGetRecords(req, res, loginMember, teamId) {
   newestFirst('contributions')
     .filter((contribution) => contribution.teamId === teamId)
     .forEach((contribution) => rows.push(...toContributionRecordRows(db, contribution)))
+  rows.push(...toReportRecordRows(db, teamId))
   newestFirst('deliverables')
     .filter((deliverable) => teamMemberIds.includes(deliverable.teamMemberId))
     .forEach((deliverable) => rows.push(...toDeliverableRecordRows(db, deliverable)))

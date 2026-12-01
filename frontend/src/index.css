@@ -1327,6 +1327,22 @@ textarea.input {
   gap: 6px;
 }
 
+/* 근거 패널의 보고서 파트 목록입니다. 파트마다 아래에 판 줄을 둡니다. */
+.evidence-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 한 파트의 판 줄입니다. "N판 · 저장 시각"을 조금 들여 씁니다. */
+.part-versions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  padding-left: 12px;
+}
+
 /* 지금 보고 있는 판입니다. 색만으로 구분하지 않도록 밑줄도 긋습니다. */
 .version-list [aria-pressed="true"] {
   color: var(--accent-text);

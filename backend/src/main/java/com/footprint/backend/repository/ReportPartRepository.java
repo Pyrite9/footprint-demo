@@ -14,6 +14,12 @@ public interface ReportPartRepository extends JpaRepository<ReportPart, Long> {
     // 한 보고서의 파트를 순서 번호가 작은 것부터 찾습니다. 번호가 같으면 먼저 등록한 것이 앞입니다. 합본도 이 순서입니다. 취소된 파트도 빼지 않습니다.
     List<ReportPart> findByReportIdOrderBySortOrderAscIdAsc(Long reportId);
 
+    // 한 조의 모든 보고서에 있는 파트를 최근에 등록한 것부터 찾습니다. 기록 열람에 씁니다. 취소된 파트도 빼지 않습니다.
+    List<ReportPart> findByReportTeamIdOrderByIdDesc(Long teamId);
+
+    // 한 조원이 담당인 파트를 최근에 등록한 것부터 찾습니다. 근거 패널에 씁니다. 취소된 파트도 빼지 않습니다.
+    List<ReportPart> findByAssigneeIdOrderByIdDesc(Long teamMemberId);
+
     // 한 보고서에서 순서 번호가 가장 큰 파트를 찾습니다. 새 파트의 번호를 매길 때 씁니다. 파트가 없으면 빈 Optional입니다.
     Optional<ReportPart> findFirstByReportIdOrderBySortOrderDesc(Long reportId);
 

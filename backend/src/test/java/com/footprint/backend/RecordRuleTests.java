@@ -1,9 +1,13 @@
 package com.footprint.backend;
 
 import com.footprint.backend.entity.Deliverable;
+import com.footprint.backend.entity.Report;
+import com.footprint.backend.entity.ReportPart;
 import com.footprint.backend.entity.Team;
 import com.footprint.backend.entity.TeamMember;
 import com.footprint.backend.repository.DeliverableRepository;
+import com.footprint.backend.repository.ReportPartRepository;
+import com.footprint.backend.repository.ReportRepository;
 import com.footprint.backend.repository.TeamMemberRepository;
 import com.footprint.backend.repository.TeamRepository;
 import com.jayway.jsonpath.JsonPath;
@@ -20,11 +24,15 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -41,6 +49,8 @@ class RecordRuleTests {
     private final TeamRepository teamRepository;
     private final TeamMemberRepository teamMemberRepository;
     private final DeliverableRepository deliverableRepository;
+    private final ReportRepository reportRepository;
+    private final ReportPartRepository reportPartRepository;
 
     private Team recordingTeam;
     private Team evaluationTeam;
@@ -50,11 +60,14 @@ class RecordRuleTests {
     // 테스트 클래스는 JUnit이 만들기 때문에, 생성자 주입을 하려면 생성자에 @Autowired를 붙여야 합니다.
     @Autowired
     RecordRuleTests(MockMvc mockMvc, TeamRepository teamRepository, TeamMemberRepository teamMemberRepository,
-                    DeliverableRepository deliverableRepository) {
+                    DeliverableRepository deliverableRepository, ReportRepository reportRepository,
+                    ReportPartRepository reportPartRepository) {
         this.api = new TestApi(mockMvc);
         this.teamRepository = teamRepository;
         this.teamMemberRepository = teamMemberRepository;
         this.deliverableRepository = deliverableRepository;
+        this.reportRepository = reportRepository;
+        this.reportPartRepository = reportPartRepository;
     }
 
     // 기록 단계 조와 평가 단계 조의 조원을 찾아 둡니다.
@@ -209,6 +222,92 @@ class RecordRuleTests {
 
         api.post(evaluationsPath, token, "{ \"evaluations\": [" + String.join(",", items) + "] }").andExpect(status().isOk());
         assertEquals(before, api.get(path, token).andReturn().getResponse().getContentAsString());
+    }
+
+    // 보고서 등록, 파트 등록, 파트 글 저장(판마다), 파트 취소가 한 줄씩 펼쳐집니다(X-12-4). 보고서 등록 줄에는 조원이 없고, 파트 줄은 담당 조원의 줄입니다.
+    // 판 번호와 글은 담지 않습니다. 보고서 줄이 아니면 보고서 칸 셋은 null입니다. 다른 조의 보고서는 섞이지 않습니다.
+    @Test
+    void reportRowsAreAdded() throws Exception {
+        String leader = api.login("student01@example.com");
+        String student02 = api.login("student02@example.com");
+        TeamMember assignee = recordingMembers.get(1);
+        Team otherTeam = teamRepository.findByInviteCode("demo-team-2").orElseThrow();
+        TeamMember otherTeamMember = teamMemberRepository.findByTeamIdOrderByIdAsc(otherTeam.getId()).get(0);
+        Report otherReport = reportRepository.save(new Report(otherTeam, "다른 조 보고서"));
+        reportPartRepository.save(new ReportPart(otherReport, otherTeamMember, "다른 조 파트", 1));
+
+        int reportId = createReport(leader, "중간 보고서");
+        int partId = createPart(leader, reportId, "3. 구현", assignee.getId());
+        api.post("/report-parts/" + partId + "/versions", student02, "{ \"content\": \"첫 판\" }").andExpect(status().isOk());
+        api.post("/report-parts/" + partId + "/versions", student02, "{ \"content\": \"둘째 판\" }").andExpect(status().isOk());
+        api.post("/report-parts/" + partId + "/cancel", leader, "").andExpect(status().isOk());
+
+        int assigneeId = assignee.getId().intValue();
+        String reportRows = "$[?(@.type =~ /REPORT_.*/)]";
+        String response = api.get(recordsPath(recordingTeam), api.login("professor@example.com"))
+                .andExpect(status().isOk())
+                // 나중에 한 일이 위입니다. 시각이 같아도 같은 순서입니다.
+                .andExpect(jsonPath(reportRows + ".type", contains("REPORT_PART_CANCELED", "REPORT_PART_VERSION_SAVED",
+                        "REPORT_PART_VERSION_SAVED", "REPORT_PART_CREATED", "REPORT_CREATED")))
+                .andExpect(jsonPath(reportRows + ".reportId", contains(reportId, reportId, reportId, reportId, reportId)))
+                .andExpect(jsonPath(reportRows + ".reportTitle", contains("중간 보고서", "중간 보고서", "중간 보고서", "중간 보고서", "중간 보고서")))
+                .andExpect(jsonPath(typeRows("REPORT_CREATED") + ".title", contains("중간 보고서")))
+                .andExpect(jsonPath(typeRows("REPORT_CREATED") + ".teamMemberId", contains(nullValue())))
+                .andExpect(jsonPath(typeRows("REPORT_CREATED") + ".memberName", contains(nullValue())))
+                .andExpect(jsonPath(typeRows("REPORT_CREATED") + ".reportPartId", contains(nullValue())))
+                .andExpect(jsonPath(typeRows("REPORT_PART_CREATED") + ".title", contains("3. 구현")))
+                .andExpect(jsonPath(typeRows("REPORT_PART_CREATED") + ".teamMemberId", contains(assigneeId)))
+                .andExpect(jsonPath(typeRows("REPORT_PART_CREATED") + ".reportPartId", contains(partId)))
+                .andExpect(jsonPath(typeRows("REPORT_PART_VERSION_SAVED") + ".title", contains("3. 구현", "3. 구현")))
+                .andExpect(jsonPath(typeRows("REPORT_PART_VERSION_SAVED") + ".teamMemberId", contains(assigneeId, assigneeId)))
+                .andExpect(jsonPath(typeRows("REPORT_PART_VERSION_SAVED") + ".reportPartId", contains(partId, partId)))
+                .andExpect(jsonPath(typeRows("REPORT_PART_VERSION_SAVED") + ".versionNo", hasSize(0)))
+                .andExpect(jsonPath(typeRows("REPORT_PART_VERSION_SAVED") + ".content", hasSize(0)))
+                .andExpect(jsonPath(typeRows("REPORT_PART_CANCELED") + ".title", contains("3. 구현")))
+                .andExpect(jsonPath(typeRows("REPORT_PART_CANCELED") + ".teamMemberId", contains(assigneeId)))
+                .andExpect(jsonPath(typeRows("REPORT_PART_CANCELED") + ".reportPartId", contains(partId)))
+                .andReturn().getResponse().getContentAsString();
+
+        // 보고서 줄이 아닌 줄에도 보고서 칸 셋이 빠지지 않고 null로 있습니다.
+        List<Map<String, Object>> rows = JsonPath.read(response, "$");
+        for (Map<String, Object> row : rows) {
+            if (!row.get("type").toString().startsWith("REPORT_")) {
+                assertTrue(row.containsKey("reportId") && row.containsKey("reportPartId") && row.containsKey("reportTitle"));
+                assertNull(row.get("reportId"));
+                assertNull(row.get("reportPartId"));
+                assertNull(row.get("reportTitle"));
+            }
+        }
+    }
+
+    // 파트 순서 바꾸기는 시각을 저장하지 않아서 줄이 늘지 않습니다.
+    @Test
+    void reorderingPartsAddsNoRow() throws Exception {
+        String leader = api.login("student01@example.com");
+        int reportId = createReport(leader, "중간 보고서");
+        int first = createPart(leader, reportId, "1. 개요", recordingMembers.get(0).getId());
+        int second = createPart(leader, reportId, "2. 설계", recordingMembers.get(1).getId());
+        String before = api.get(recordsPath(recordingTeam), leader).andReturn().getResponse().getContentAsString();
+
+        api.put("/reports/" + reportId + "/part-order", leader, "{ \"partIds\": [" + second + ", " + first + "] }")
+                .andExpect(status().isOk());
+
+        assertEquals(before, api.get(recordsPath(recordingTeam), leader).andReturn().getResponse().getContentAsString());
+    }
+
+    // 조장이 보고서를 만들고 번호를 돌려줍니다.
+    private int createReport(String leader, String title) throws Exception {
+        String response = api.post("/teams/" + recordingTeam.getId() + "/reports", leader, "{ \"title\": \"" + title + "\" }")
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return JsonPath.read(response, "$.id");
+    }
+
+    // 조장이 파트를 등록하고 번호를 돌려줍니다.
+    private int createPart(String leader, int reportId, String title, Long teamMemberId) throws Exception {
+        String response = api.post("/reports/" + reportId + "/parts", leader,
+                        "{ \"title\": \"" + title + "\", \"teamMemberId\": " + teamMemberId + " }")
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return JsonPath.read(response, "$.id");
     }
 
     // 조의 기록 주소입니다.
