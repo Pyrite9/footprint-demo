@@ -1342,6 +1342,142 @@ function handleGetContributionConfirmations(req, res, loginMember, contributionI
   return sendConfirmations(db, res, { contributionId })
 }
 
+// ---- 댓글(X-14-2). 산출물, 기여 항목, 보고서 파트에 조원이 다는 댓글입니다. ----
+
+// 댓글 한 건의 모양입니다. 실제 CommentResponse와 같습니다.
+function toCommentResponse(db, comment) {
+  const { id, authorId, content, createdAt } = comment
+  const author = db.get('teamMembers').find({ id: authorId }).value()
+  const member = db.get('members').find({ id: author.memberId }).value()
+  return { id, authorMemberId: member.id, authorName: member.name, content, createdAt }
+}
+
+// 댓글 요청 body의 content를 읽어 @NotBlank @Size(max = 1000) 검사를 합니다. 틀리면 400을 보내고 null을 돌려줍니다.
+function readCommentContentOrSendError(req, res) {
+  const body = readBodyOrSendError(req, res, { content: 'string' })
+  if (!body) return null
+  const { content } = body
+  const errors = []
+  checkNotBlank(errors, 'content', content)
+  checkMaxLength(errors, 'content', content, 1000)
+  if (sendIfNotValid(res, errors)) return null
+  return content
+}
+
+// 댓글 행을 저장하고 응답을 보냅니다. target은 { deliverableId }, { contributionId }, { reportPartId } 중 하나입니다.
+function saveComment(db, res, author, target, content) {
+  const comment = {
+    id: nextId(db, 'comments'),
+    authorId: author.id,
+    deliverableId: null,
+    contributionId: null,
+    reportPartId: null,
+    ...target,
+    // 앞뒤 공백은 지우고 저장합니다. 실제 백엔드와 같습니다.
+    content: content.trim(),
+    createdAt: nowLocalDateTime(),
+  }
+  db.get('comments').push(comment).write()
+  return res.json(toCommentResponse(db, comment))
+}
+
+// 대상의 댓글을 먼저 쓴 것부터 보냅니다. 삭제·취소된 기록의 댓글도 빼지 않습니다.
+function sendComments(db, res, target) {
+  const comments = db.get('comments').filter(target).sortBy('id').value()
+  return res.json(comments.map((comment) => toCommentResponse(db, comment)))
+}
+
+// POST /deliverables/{deliverableId}/comments: 그 조의 조원이 기록 단계에서 삭제되지 않은 산출물에 댓글을 답니다.
+function handleCreateDeliverableComment(req, res, loginMember, deliverableId) {
+  const db = req.app.db
+  // 형식 검사가 권한 검사보다 먼저입니다. 실제 백엔드의 @Valid와 같은 순서입니다.
+  const content = readCommentContentOrSendError(req, res)
+  if (content === null) return
+  const deliverable = db.get('deliverables').find({ id: deliverableId }).value()
+  if (!deliverable) {
+    return sendError(res, 404, 'NOT_FOUND', '산출물이 없습니다. id=' + deliverableId)
+  }
+  const uploader = db.get('teamMembers').find({ id: deliverable.teamMemberId }).value()
+  const team = db.get('teams').find({ id: uploader.teamId }).value()
+  const author = checkTeamMember(db, res, team, loginMember)
+  if (!author || !checkRecording(db, res, team)) return
+  if (deliverable.deletedAt !== null) {
+    return sendError(res, 400, 'INVALID_INPUT', '삭제된 산출물에는 댓글을 달 수 없습니다')
+  }
+  return saveComment(db, res, author, { deliverableId }, content)
+}
+
+// GET /deliverables/{deliverableId}/comments: 산출물의 댓글입니다. 조원과 교수가 모든 단계에서 봅니다.
+function handleGetDeliverableComments(req, res, loginMember, deliverableId) {
+  const db = req.app.db
+  const deliverable = db.get('deliverables').find({ id: deliverableId }).value()
+  if (!deliverable) {
+    return sendError(res, 404, 'NOT_FOUND', '산출물이 없습니다. id=' + deliverableId)
+  }
+  const uploader = db.get('teamMembers').find({ id: deliverable.teamMemberId }).value()
+  const team = db.get('teams').find({ id: uploader.teamId }).value()
+  if (!checkTeamAccess(db, res, team, loginMember)) return
+  return sendComments(db, res, { deliverableId })
+}
+
+// POST /contributions/{contributionId}/comments: 그 조의 조원이 기록 단계에서 취소되지 않은 기여 항목에 댓글을 답니다.
+function handleCreateContributionComment(req, res, loginMember, contributionId) {
+  const db = req.app.db
+  const content = readCommentContentOrSendError(req, res)
+  if (content === null) return
+  const contribution = db.get('contributions').find({ id: contributionId }).value()
+  if (!contribution) {
+    return sendError(res, 404, 'NOT_FOUND', '기여 항목이 없습니다. id=' + contributionId)
+  }
+  const team = db.get('teams').find({ id: contribution.teamId }).value()
+  const author = checkTeamMember(db, res, team, loginMember)
+  if (!author || !checkRecording(db, res, team)) return
+  if (contribution.canceledAt !== null) {
+    return sendError(res, 400, 'INVALID_INPUT', '취소된 항목에는 댓글을 달 수 없습니다')
+  }
+  return saveComment(db, res, author, { contributionId }, content)
+}
+
+// GET /contributions/{contributionId}/comments: 기여 항목의 댓글입니다. 조원과 교수가 모든 단계에서 봅니다.
+function handleGetContributionComments(req, res, loginMember, contributionId) {
+  const db = req.app.db
+  const contribution = db.get('contributions').find({ id: contributionId }).value()
+  if (!contribution) {
+    return sendError(res, 404, 'NOT_FOUND', '기여 항목이 없습니다. id=' + contributionId)
+  }
+  const team = db.get('teams').find({ id: contribution.teamId }).value()
+  if (!checkTeamAccess(db, res, team, loginMember)) return
+  return sendComments(db, res, { contributionId })
+}
+
+// POST /report-parts/{partId}/comments: 그 조의 조원이 기록 단계에서 취소되지 않은 보고서 파트에 댓글을 답니다.
+function handleCreateReportPartComment(req, res, loginMember, partId) {
+  const db = req.app.db
+  const content = readCommentContentOrSendError(req, res)
+  if (content === null) return
+  const part = findReportPartOrSendError(db, res, partId)
+  if (!part) return
+  const report = db.get('reports').find({ id: part.reportId }).value()
+  const team = db.get('teams').find({ id: report.teamId }).value()
+  const author = checkTeamMember(db, res, team, loginMember)
+  if (!author || !checkRecording(db, res, team)) return
+  if (part.canceledAt !== null) {
+    return sendError(res, 400, 'INVALID_INPUT', '취소된 파트에는 댓글을 달 수 없습니다')
+  }
+  return saveComment(db, res, author, { reportPartId: partId }, content)
+}
+
+// GET /report-parts/{partId}/comments: 보고서 파트의 댓글입니다. 조원과 교수가 모든 단계에서 봅니다.
+function handleGetReportPartComments(req, res, loginMember, partId) {
+  const db = req.app.db
+  const part = findReportPartOrSendError(db, res, partId)
+  if (!part) return
+  const report = db.get('reports').find({ id: part.reportId }).value()
+  const team = db.get('teams').find({ id: report.teamId }).value()
+  if (!checkTeamAccess(db, res, team, loginMember)) return
+  return sendComments(db, res, { reportPartId: partId })
+}
+
 // 동료평가 6개 항목의 이름입니다. 실제 EvaluationSubmitRequest.Item의 점수 필드와 같습니다.
 const SCORE_FIELDS = ['goalSharing', 'roleFulfillment', 'encouragement', 'onlineCommunication', 'offlineCommunication', 'progressCheck']
 
@@ -2121,6 +2257,30 @@ function handleRequest(req, res, next) {
       return handleConfirmContribution(req, res, loginMember, contributionId)
     }
     return handleGetContributionConfirmations(req, res, loginMember, contributionId)
+  }
+
+  const deliverableCommentsIdText = matchId(/^\/deliverables\/([^/]+)\/comments$/, req.path)
+  if ((req.method === 'GET' || req.method === 'POST') && deliverableCommentsIdText !== null) {
+    const deliverableId = parseIdOrSendError(res, 'deliverableId', deliverableCommentsIdText)
+    if (deliverableId === null) return
+    if (req.method === 'POST') return handleCreateDeliverableComment(req, res, loginMember, deliverableId)
+    return handleGetDeliverableComments(req, res, loginMember, deliverableId)
+  }
+
+  const contributionCommentsIdText = matchId(/^\/contributions\/([^/]+)\/comments$/, req.path)
+  if ((req.method === 'GET' || req.method === 'POST') && contributionCommentsIdText !== null) {
+    const contributionId = parseIdOrSendError(res, 'contributionId', contributionCommentsIdText)
+    if (contributionId === null) return
+    if (req.method === 'POST') return handleCreateContributionComment(req, res, loginMember, contributionId)
+    return handleGetContributionComments(req, res, loginMember, contributionId)
+  }
+
+  const reportPartCommentsIdText = matchId(/^\/report-parts\/([^/]+)\/comments$/, req.path)
+  if ((req.method === 'GET' || req.method === 'POST') && reportPartCommentsIdText !== null) {
+    const partId = parseIdOrSendError(res, 'partId', reportPartCommentsIdText)
+    if (partId === null) return
+    if (req.method === 'POST') return handleCreateReportPartComment(req, res, loginMember, partId)
+    return handleGetReportPartComments(req, res, loginMember, partId)
   }
 
   const cancelConfirmationIdText = matchId(/^\/confirmations\/([^/]+)\/cancel$/, req.path)

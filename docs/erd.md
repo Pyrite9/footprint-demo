@@ -6,7 +6,7 @@
 - 실제 테이블은 `backend/src/main/resources/db/migration`의 SQL 파일이 만듦(Flyway, O-1). Entity를 바꾸면 새 migration 파일도 함께 만듦
 - 실행 구성과 요청의 길은 `architecture.md`
 
-엔티티 16개. 산출물과 평가, 기여 항목과 보고서 파트의 담당, 완료확인한 조원은 회원이 아니라 **조 참여**(`TeamMember`)를 가리킴. 알림과 refresh token만 회원을 가리킴.
+엔티티 17개. 산출물과 평가, 기여 항목과 보고서 파트의 담당, 완료확인한 조원은 회원이 아니라 **조 참여**(`TeamMember`)를 가리킴. 알림과 refresh token만 회원을 가리킴.
 
 ```mermaid
 erDiagram
@@ -29,6 +29,10 @@ erDiagram
     REPORT ||--o{ REPORT_PART : "report_id"
     TEAM_MEMBER ||--o{ REPORT_PART : "담당함"
     REPORT_PART ||--o{ REPORT_PART_VERSION : "report_part_id"
+    TEAM_MEMBER ||--o{ RECORD_COMMENT : "씀"
+    DELIVERABLE ||--o{ RECORD_COMMENT : "deliverable_id"
+    CONTRIBUTION ||--o{ RECORD_COMMENT : "contribution_id"
+    REPORT_PART ||--o{ RECORD_COMMENT : "report_part_id"
     TEAM_MEMBER ||--o{ EVALUATION : "평가자 evaluator_id"
     TEAM_MEMBER ||--o{ EVALUATION : "대상 target_id"
     TEAM_MEMBER ||--o{ EVALUATION_DRAFT : "평가자 evaluator_id"
@@ -125,6 +129,15 @@ erDiagram
         String content "글 본문(Markdown) · 20000자까지 · 저장한 뒤 고치지 않음"
         LocalDateTime createdAt "저장 시각 · 서버가 기록"
     }
+    RECORD_COMMENT {
+        Long id PK "댓글 번호 · 작은 번호부터 먼저 쓴 댓글"
+        Long author_id FK "쓴 조원의 조 참여"
+        Long deliverable_id FK "댓글을 단 산출물 · 아니면 null"
+        Long contribution_id FK "댓글을 단 기여 항목 · 아니면 null"
+        Long report_part_id FK "댓글을 단 보고서 파트 · 아니면 null"
+        String content "댓글 내용 · 1000자까지 · 등록한 뒤 고치지 않음"
+        LocalDateTime createdAt "등록 시각 · 서버가 기록"
+    }
     CONFIRMATION {
         Long id PK "완료확인 번호"
         Long confirmer_id FK "확인한 조원의 조 참여"
@@ -197,6 +210,7 @@ erDiagram
 - `ROLE_HISTORY`는 역할이 바뀔 때마다 한 줄 쌓임. 첫 지정은 이전 역할이 없어서 남기지 않음. 만든 뒤에는 고치거나 지우지 않음
 - `LEADER_HISTORY`는 조장이 바뀔 때마다 한 줄 쌓임. 만든 뒤에는 고치거나 지우지 않음
 - 조장이 조마다 한 명인 것은 DB 제약이 아니라 Service가 지킴. 첫 조장은 과제를 만들 때 `AssignmentService`가 조마다 한 명 넣고, 교체는 `TeamService`가 함. 조장 교체와 역할 지정·변경이 같은 조 행을 잠가 차례로 처리함. 그래서 역할 저장이 옛 `leader` 값을 덮어쓰지 않고, 같은 이전 역할이 이력에 두 줄 남지 않음
+- `RECORD_COMMENT`는 X-14-2(기록별 스레드 댓글, `V8__create_record_comment.sql`). Entity 이름은 `Comment`임. 산출물, 기여 항목, 보고서 파트 중 하나에 달린 댓글이고 세 FK 중 정확히 하나만 값이 있음(check 제약은 migration에 둠). 고치거나 지우지 않음. 쓴 사람은 조 참여(`TeamMember`)를 가리켜서 교수는 쓸 수 없음
 - `REPORT`와 `REPORT_PART`는 X-12-1(보고서와 파트 배분, `V5__create_report_tables.sql`). 파트는 `sortOrder`(X-12-3, `V7__add_report_part_sort_order.sql`)가 목록과 합본 순서임. 등록할 때 마지막 번호 + 1이고, 조장이 순서를 바꾸면 1부터 다시 매김. 번호가 같으면 id가 작은 쪽이 먼저임. 바뀐 시각과 이전 순서는 남기지 않음. 취소한 파트는 `canceledAt`만 채우고 행은 남김. `REPORT_PART_VERSION`은 X-12-2(파트 글쓰기와 판, `V6__create_report_part_version.sql`). 담당 조원이 저장할 때마다 한 행이고 고치거나 지우지 않음. 판 번호가 가장 큰 행이 최신 판임. `(report_part_id, version_no)` unique 제약은 migration에 둠. 글쓴이 칸은 없음(담당만 쓰고 담당은 바뀌지 않음)
 - `NOTIFICATION`은 조 참여가 아니라 회원을 가리킴. 여러 과제의 알림을 한 목록으로 찾기 때문임. 알림을 만드는 사건 하나에 받는 회원마다 한 줄씩 쌓이고 지우지 않음
 - `REFRESH_TOKEN`은 refresh token 값 하나마다 한 줄. 한 번의 로그인에서 재발급으로 이어진 줄은 같은 묶음(`familyId`)임. 재발급하면 쓴 줄에 쓴 시각을 적고 새 줄을 넣음(교체). 이미 쓴 값이 다시 오면 그 묶음의 줄을 모두 지움(재사용 감지, 인증-3). 로그아웃하면 그 묶음의 줄을 모두 지움. 만료된 줄은 서버가 60분마다 지움. 기록이 아니라 로그인 상태라서 지우는 테이블임(`docs/api-draft.md` "인증")

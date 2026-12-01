@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { getMe } from '../api/auth'
+import { createReportPartComment, getReportPartComments } from '../api/comments'
 import { cancelReportPart, createReport, createReportPart, createReportPartVersion, getReportPartVersions, getReportParts, getReports, updateReportPartOrder } from '../api/reports'
 import { getTeam, getTeamMembers } from '../api/teams'
 import { compileReport, findPartsWithoutContent, toMarkdownFileName } from '../compileReport'
+import CommentThread from '../components/CommentThread'
 import ConfirmBox from '../components/ConfirmBox'
 import DetailPanel from '../components/DetailPanel'
 import Icon from '../components/Icon'
@@ -69,6 +71,12 @@ function ReportsPage() {
     // 불러오는 동안 보고서를 바꾸거나 합본이 닫히면, 늦게 온 옛 응답이 합본을 다시 열지 않게 번호가 같을 때만 반영합니다.
     // 화면에 그리지 않는 값이라 state 대신 useRef에 둡니다(바꿔도 다시 그리지 않습니다).
     const compileRequestNo = useRef(0)
+    // 연 파트의 댓글(먼저 쓴 것부터)입니다. null은 아직 불러오지 못한 상태입니다.
+    const [comments, setComments] = useState(null)
+    const [commentDraft, setCommentDraft] = useState('')
+    const [commentSubmitting, setCommentSubmitting] = useState(false)
+    // 방금 단 댓글의 번호입니다. 화면 읽기 프로그램에 "댓글을 달았습니다"를 알릴 때 씁니다.
+    const [lastCommentId, setLastCommentId] = useState(null)
 
     useEffect(() => {
         Promise.all([getMe(), getTeam(teamId), getTeamMembers(teamId), getReports(teamId)])
@@ -118,6 +126,23 @@ function ReportsPage() {
         }
     }, [selectedPartId])
 
+    // 파트를 열면 그 파트의 댓글을 불러옵니다. 댓글이 없으면 빈 배열이 옵니다.
+    useEffect(() => {
+        if (selectedPartId === null) return undefined
+        // 판과 같은 까닭으로, 파트가 바뀌면 이전 요청의 결과를 버립니다.
+        let ignore = false
+        getReportPartComments(selectedPartId)
+            .then((data) => {
+                if (!ignore) setComments(data)
+            })
+            .catch((err) => {
+                if (!ignore) setActionError(err.message)
+            })
+        return () => {
+            ignore = true
+        }
+    }, [selectedPartId])
+
     // 보고서를 고릅니다. 이전 보고서의 파트와 오른쪽 상세는 닫습니다.
     function handleSelectReport(reportId) {
         setActionError(null)
@@ -130,11 +155,11 @@ function ReportsPage() {
         closeCompiled()
     }
 
-    // 파트를 오른쪽 상세에 엽니다. 이전 파트의 판과 쓰던 글은 비웁니다.
+    // 파트를 오른쪽 상세에 엽니다. 이전 파트의 판과 쓰던 글, 댓글은 비웁니다.
     function handleSelectPart(partId) {
         // 이미 연 파트를 다시 누르면 아무것도 하지 않습니다. 판을 비우면 번호가 그대로라 다시 불러오지 않기 때문입니다.
-        // 저장 중에도 다른 파트로 옮기지 않습니다. 늦게 온 저장 결과가 다른 파트의 판 목록에 붙기 때문입니다.
-        if (partId === selectedPartId || saving) return
+        // 저장 중이나 댓글을 다는 중에도 다른 파트로 옮기지 않습니다. 늦게 온 결과가 다른 파트의 목록에 붙기 때문입니다.
+        if (partId === selectedPartId || saving || commentSubmitting) return
         setActionError(null)
         setSelectedPartId(partId)
         setConfirmingCancel(false)
@@ -142,6 +167,9 @@ function ReportsPage() {
         setVersions(null)
         setViewedVersionId(null)
         setDraft('')
+        setComments(null)
+        setCommentDraft('')
+        setLastCommentId(null)
     }
 
     // 오른쪽에 form을 엽니다. kind는 'report' 또는 'part'입니다.
@@ -208,6 +236,20 @@ function ReportsPage() {
             })
             .catch((err) => setActionError(err.message))
             .finally(() => setSaving(false))
+    }
+
+    // 열어 둔 파트에 댓글을 답니다. 성공하면 새 댓글을 목록 맨 끝(최근)에 더하고 칸을 비웁니다.
+    function handleSubmitComment() {
+        setActionError(null)
+        setCommentSubmitting(true)
+        createReportPartComment(selectedPartId, commentDraft)
+            .then((created) => {
+                setComments([...comments, created])
+                setCommentDraft('')
+                setLastCommentId(created.id)
+            })
+            .catch((err) => setActionError(err.message))
+            .finally(() => setCommentSubmitting(false))
     }
 
     // 파트 하나를 한 칸 위나 아래로 옮깁니다. 새 순서의 번호 배열을 만들어 보내고, 서버가 돌려준 목록으로 파트를 바꿉니다.
@@ -286,6 +328,7 @@ function ReportsPage() {
     const detailOpen = openForm !== null || selectedPart !== undefined
     // 글쓰기 칸은 기록 단계에서, 내가 담당이고, 취소되지 않은 파트에만 보여 줍니다. 조장도 담당이 아니면 읽기만 합니다(서버도 확인합니다).
     const canWrite = isRecording && selectedPart !== undefined && selectedPart.assigneeMemberId === me.id && selectedPart.canceledAt === null
+    const isMember = myTeamMember !== undefined
     // 보고 있는 판입니다. 고른 판이 없으면 최신 판(첫 줄)입니다.
     const viewedVersion = versions === null ? undefined : (versions.find((version) => version.id === viewedVersionId) ?? versions[0])
     // 합본 글과 아직 글이 없는 파트입니다. 합본을 열지 않았으면 쓰지 않습니다.
@@ -388,11 +431,30 @@ function ReportsPage() {
                         {versions !== null && (
                             <ReportPartVersionList versions={versions} viewedVersion={viewedVersion} onView={setViewedVersionId} />
                         )}
+                        {/* 댓글은 판 아래에 둡니다. 담당이 아닌 조원도 기록 단계에서 댓글을 답니다. */}
+                        <CommentThread
+                            comments={comments}
+                            canWrite={isMember && isRecording && selectedPart.canceledAt === null}
+                            note={commentNoteOf(isMember, isRecording, selectedPart.canceledAt !== null)}
+                            draft={commentDraft}
+                            onDraftChange={setCommentDraft}
+                            onSubmit={handleSubmitComment}
+                            submitting={commentSubmitting}
+                            lastAddedId={lastCommentId}
+                        />
                     </DetailPanel>
                 )}
             </div>
         </>
     )
+}
+
+// 댓글을 달 수 없을 때의 안내입니다. 교수는 댓글을 달지 않으므로 안내하지 않습니다(null). 달 수 있으면 null입니다.
+function commentNoteOf(isMember, isRecording, isCanceled) {
+    if (!isMember) return null
+    if (!isRecording) return '평가 단계에서는 댓글을 달 수 없습니다.'
+    if (isCanceled) return '취소된 파트에는 댓글을 달 수 없습니다.'
+    return null
 }
 
 export default ReportsPage

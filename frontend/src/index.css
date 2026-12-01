@@ -1320,6 +1320,29 @@ textarea.input {
   max-block-size: 24lh;
 }
 
+/* 댓글 목록과 댓글 form입니다(X-14-2). 댓글마다, 칸마다 사이를 띄웁니다. */
+.comment-list,
+.comment-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ol의 기본 번호와 안쪽 여백을 지웁니다. ul은 위에서 이미 지웠습니다. */
+.comment-list {
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 댓글 칸입니다. .input.write-area처럼 쓴 줄 수만큼 자라고, 최소 3줄, 최대 12줄입니다. 모르는 브라우저는 고정 높이로 스크롤합니다. */
+.input.comment-area {
+  field-sizing: content;
+  min-block-size: 3lh;
+  max-block-size: 12lh;
+}
+
 /* 판 목록입니다. 판마다 한 줄씩 띄웁니다. */
 .version-list {
   display: flex;

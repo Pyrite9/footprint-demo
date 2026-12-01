@@ -3138,3 +3138,56 @@ Claude Code가 단위 업무 하나를 끝낼 때마다 오늘 날짜 아래에 
   - 주소 `/teams/{teamId}/board`, 메뉴 이름 "보드"(보고서 다음), 아이콘
   - 문구: "기여 항목과 보고서 파트를 상태별로 보여 줍니다. 카드는 옮길 수 없고, 상태는 각 화면에서 한 일로 바뀝니다.", "없습니다.", "담당 <이름> · 보고서 “<제목>”", "등록/마지막 글 저장/보고/취소 <시각>"
   - 열이 바뀌는 폭 560px, 960px
+
+## 2026.12.01 X-14-2 기록별 스레드 댓글
+
+- 무엇: 산출물, 기여 항목, 보고서 파트마다 조원이 댓글을 달고 조원과 교수가 읽음. API 6개(`POST`/`GET` × 3), 새 테이블 `record_comment`, migration V8
+- 결정:
+  - 주소는 기록마다 따로 둠: `/deliverables/{id}/comments`, `/contributions/{id}/comments`, `/report-parts/{partId}/comments`. 선택지: `/comments?targetType=...` 하나(권한 검사가 type 분기로 숨음), 기록마다 따로(고름. 완료확인과 같은 꼴이고 Service 메서드마다 권한 검사가 보임)
+  - 쓰는 사람은 그 조의 조원. 역할과 무관하고 자기 기록에도 닮. 교수는 읽기만 함(등록 403). 교수의 글이 조원의 기록에 섞이면 "기록을 있는 그대로"가 흐려져서임
+  - 기록 단계에서만 닮(평가 단계 400). 목록은 조원과 교수가 모든 단계에서 봄
+  - 1000자까지, 앞뒤 공백을 지우고 저장. Markdown으로 그리지 않고 쓴 글자 그대로 보여 줌
+  - 등록한 댓글은 고치거나 지우지 않음(수정·삭제 API 없음). 다른 기록과 같은 원칙
+  - 삭제된 산출물, 취소된 기여 항목·파트에는 새 댓글 400. 이전 댓글은 남고 읽힘
+  - 댓글의 개수를 세지 않음. 기록 열람, 근거 패널, 보드에 넣지 않음. 선택지: 기록 열람에 줄로 넣기(평가 근거가 아닌 대화가 근거 목록에 섞임), 넣지 않기(고름)
+  - 알림은 이 단위에 없음. 부르는 알림은 X-14-3(@멘션)에서 함
+  - 테이블 하나(`record_comment`)에 대상 칸 셋(`deliverable_id`, `contribution_id`, `report_part_id`)을 두고 check 제약 `num_nonnulls(...) = 1`로 하나만 채워지게 함. 대상 칸을 나눠 두는 것은 완료확인 테이블과 같고, check 제약은 이 테이블이 처음임. check 제약은 migration에만 있고 Entity 주석과 `docs/erd.md`에 적음. 테이블 이름이 `comment`가 아닌 것은 SQL의 `COMMENT` 문과 헷갈리지 않게 하려는 것
+  - 새 의존성 없음
+  - 프론트엔드 웹 가이드(`modern-web-guidance`)를 따라 만든 곳
+    - `forms`, `required-field-feedback`: `<label>`과 `required`, `maxLength`를 쓰고 틀린 칸 표시는 기존 `.input:user-invalid`에 맡김. 가이드의 `aria-invalid`를 맞추는 스크립트는 넣지 않음(초심자가 읽을 양을 줄임)
+    - `form-fields-automatically-fit-contents`: 댓글 칸이 `field-sizing: content`로 쓴 만큼 자람(3줄~12줄)
+    - `html`: 댓글 시각을 `<time dateTime>`으로, 목록을 `<ol>`로 만듦
+  - 댓글을 단 뒤 칸에 `key`를 바꿔 새로 만듦. 그대로 두면 비워진 필수 칸을 브라우저가 `:user-invalid`로 빨갛게 표시함(master가 화면 확인 중 발견해 고침)
+  - 댓글 state 4개(`comments`, `commentDraft`, `commentSubmitting`, `lastCommentId`)와 `useEffect`, `handleSubmitComment`, `commentNoteOf`가 page 셋에 똑같이 들어감. 선택지: custom hook으로 묶기(초심자가 따라 읽기 어려움), page마다 두기(고름. 완료확인 이력도 page마다 있음)
+  - 작업 방식: master가 api-draft와 문서를 쓰고 Agent 도구 subagent 둘(백엔드 / 가짜 API와 화면, 둘 다 Opus)이 같은 checkout에서 만듦. master가 diff 전문을 읽고 확인을 다시 함
+  - branch: `feat/kanban-board` 위에 `feat/record-comments`. push 하지 않음
+- 만든·고친 파일:
+  - 새 파일(백엔드): `entity/Comment.java`, `repository/CommentRepository.java`, `dto/CommentCreateRequest.java`, `dto/CommentResponse.java`, `service/CommentService.java`, `controller/CommentController.java`, `db/migration/V8__create_record_comment.sql`, `test/.../CommentRuleTests.java`(15개)
+  - 가짜 API: `frontend/mock/middleware.cjs`(`toCommentResponse`, `readCommentContentOrSendError`, `saveComment`, `sendComments`, handler 6개), `frontend/db.json`(`comments`)
+  - 새 파일(화면): `src/api/comments.js`, `src/components/CommentThread.jsx`
+  - 고친 파일(화면): `pages/DeliverablesPage.jsx`, `pages/ContributionsPage.jsx`, `pages/ReportsPage.jsx`, `index.css`(`.comment-list`, `.comment-form`, `.input.comment-area`)
+  - 문서: `docs/api-draft.md`("댓글" 절), `docs/erd.md`, `docs/architecture.md`, `CLAUDE.md`("업무 규칙"), `TODO.md`, `README.md`, `backend/README.md`, `frontend/README.md`
+- 확인:
+  - `gradlew build` 성공. 테스트 266개, 실패 0. 백엔드 subagent가 돌렸고, master는 다시 돌려 `UP-TO-DATE`와 결과 파일의 266/0을 확인함
+  - `frontend`에서 `npm run lint`, `npm run build` 통과(master가 직접 돌림)
+  - 실제 백엔드(빌드한 jar, 개발 DB)와 화면(master가 직접): V8이 개발 DB에 적용됨. 교수 등록 403, 공백만 400(`content: 비어 있습니다`), 취소된 파트 400, 조원 등록 200(앞뒤 공백 지워짐, 줄바꿈 유지). 조장 계정으로 기여 항목 상세에서 댓글 2개를 form으로 닮(목록 끝에 붙고 칸이 비워짐). 교수 계정으로 파트 상세에서 댓글이 보이고 form이 없음
+  - 가짜 API(화면 subagent의 보고): node 스크립트 37개 통과
+- 확인하지 않은 것:
+  - 산출물 화면의 댓글(코드는 기여 항목 화면과 같은 꼴), 평가 단계 과제의 안내 문구, 삭제된 산출물·취소된 기여 항목의 400과 안내 문구(테스트로만 확인)
+  - 화면 읽기 프로그램이 `role="status"`를 읽는지, 라이트 테마, 폰 폭
+- 읽을 때 볼 곳:
+  - `CommentService`. 메서드 셋이 같은 순서(대상 찾기 → 조원 검사 → 기록 단계 검사 → 삭제·취소 검사 → 저장)임
+  - `V8`의 `num_nonnulls`. PostgreSQL 함수이고 null이 아닌 값의 개수를 셈
+  - page의 `comments` state. `null`은 "아직 불러오지 않음", `[]`은 "댓글 없음"임
+  - `handleSelect`의 `if (commentSubmitting) return`. 다는 중에 다른 줄로 옮기면 늦게 온 결과가 다른 기록의 목록에 붙음
+  - `CommentThread`의 `key={lastAddedId ?? 'first'}`
+- 알려 둘 것:
+  - 댓글을 불러오다 실패하면 "댓글을 불러오는 중입니다."가 남고 오류는 위쪽 띠에 나옴(판 목록과 같음)
+  - 댓글을 단 직후 focus가 "댓글 달기" 버튼에서 빠짐(버튼이 잠깐 `disabled`가 됨). 기존 form들도 같음. 고치지 않음
+  - 개발 DB 1조에 검수용 댓글 3개가 남음(지우는 기능 없음)
+  - Postman collection에는 댓글 요청을 넣지 않음
+- 내가 채운 가정:
+  - 위 "결정"의 규칙 전부(교수는 읽기만, 기록 단계만, 1000자, 수정·삭제 없음, 삭제·취소된 기록 400, 기록 열람·근거 패널 제외)
+  - 테이블 이름 `record_comment`, 응답 칸 `authorMemberId`, `authorName`
+  - 오류 문장: "삭제된 산출물에는 댓글을 달 수 없습니다", "취소된 항목에는 댓글을 달 수 없습니다", "취소된 파트에는 댓글을 달 수 없습니다"
+  - 화면 문구: "댓글", "아직 댓글이 없습니다.", "댓글 쓰기", "댓글 달기", "단 댓글은 고치거나 지울 수 없습니다. 1000자까지 씁니다.", "평가 단계에서는 댓글을 달 수 없습니다."
