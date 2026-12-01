@@ -3,6 +3,8 @@ package com.footprint.backend.controller;
 import com.footprint.backend.dto.ReportCreateRequest;
 import com.footprint.backend.dto.ReportPartCreateRequest;
 import com.footprint.backend.dto.ReportPartResponse;
+import com.footprint.backend.dto.ReportPartVersionCreateRequest;
+import com.footprint.backend.dto.ReportPartVersionResponse;
 import com.footprint.backend.dto.ReportResponse;
 import com.footprint.backend.service.ReportService;
 import jakarta.validation.Valid;
@@ -59,5 +61,20 @@ public class ReportController {
     @PostMapping("/report-parts/{partId}/cancel")
     public ReportPartResponse cancelPart(@AuthenticationPrincipal Long memberId, @PathVariable Long partId) {
         return ReportPartResponse.from(reportService.cancelPart(partId, memberId));
+    }
+
+    // 담당 조원이 파트의 글을 새 판으로 저장하고 저장된 판을 돌려줍니다.
+    @PostMapping("/report-parts/{partId}/versions")
+    public ReportPartVersionResponse createVersion(@AuthenticationPrincipal Long memberId, @PathVariable Long partId,
+                                                   @Valid @RequestBody ReportPartVersionCreateRequest request) {
+        return ReportPartVersionResponse.from(reportService.createVersion(partId, request.content(), memberId));
+    }
+
+    // 파트의 판 목록을 최근에 저장한 것부터 돌려줍니다.
+    @GetMapping("/report-parts/{partId}/versions")
+    public List<ReportPartVersionResponse> findVersions(@AuthenticationPrincipal Long memberId, @PathVariable Long partId) {
+        return reportService.findVersions(partId, memberId).stream()
+                .map(ReportPartVersionResponse::from)
+                .toList();
     }
 }

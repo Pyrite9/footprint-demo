@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router'
 import { getMe } from '../api/auth'
-import { cancelReportPart, createReport, createReportPart, getReportParts, getReports } from '../api/reports'
+import { cancelReportPart, createReport, createReportPart, createReportPartVersion, getReportPartVersions, getReportParts, getReports } from '../api/reports'
 import { getTeam, getTeamMembers } from '../api/teams'
 import ConfirmBox from '../components/ConfirmBox'
 import DetailPanel from '../components/DetailPanel'
@@ -13,10 +13,13 @@ import ReportList from '../components/ReportList'
 import ReportPartCreateForm from '../components/ReportPartCreateForm'
 import ReportPartDetail from '../components/ReportPartDetail'
 import ReportPartList from '../components/ReportPartList'
+import ReportPartVersionList from '../components/ReportPartVersionList'
+import ReportPartWriteForm from '../components/ReportPartWriteForm'
 import TopBar from '../components/TopBar'
 
 // 조의 보고서 화면입니다. 보고서를 고르면 아래에 파트가 열립니다. 목록은 조원과 교수가 보고,
-// 기록 단계에서 보고서 만들기와 파트 등록·취소는 조장이 합니다(서버가 확인합니다). 파트의 글쓰기는 X-12-2에서 더합니다.
+// 기록 단계에서 보고서 만들기와 파트 등록·취소는 조장이 합니다(서버가 확인합니다).
+// 파트를 열면 그 파트의 판을 불러옵니다. 글은 기록 단계에서 담당 조원이 쓰고, 저장할 때마다 새 판이 됩니다.
 function ReportsPage() {
     const { teamId } = useParams()
     const [me, setMe] = useState(null)
@@ -41,6 +44,13 @@ function ReportsPage() {
     const [canceling, setCanceling] = useState(false)
     // 파트 취소 확인 상자를 열어 두었으면 true입니다.
     const [confirmingCancel, setConfirmingCancel] = useState(false)
+    // 연 파트의 판입니다(최신부터). null은 아직 불러오지 못한 상태입니다.
+    const [versions, setVersions] = useState(null)
+    // 보고 있는 판의 번호입니다. null이면 최신 판을 봅니다.
+    const [viewedVersionId, setViewedVersionId] = useState(null)
+    // 담당 조원이 쓰고 있는 글입니다. 판을 불러오면 최신 판의 글로 채워서 이어 쓰게 합니다.
+    const [draft, setDraft] = useState('')
+    const [saving, setSaving] = useState(false)
 
     useEffect(() => {
         Promise.all([getMe(), getTeam(teamId), getTeamMembers(teamId), getReports(teamId)])
@@ -71,6 +81,25 @@ function ReportsPage() {
         }
     }, [selectedReportId])
 
+    // 파트를 열면 그 파트의 판을 불러옵니다.
+    useEffect(() => {
+        if (selectedPartId === null) return undefined
+        // 다른 파트를 빠르게 누르면 늦게 온 옛 응답이 판을 덮어쓸 수 있습니다. 파트가 바뀌면 이전 요청의 결과를 버립니다.
+        let ignore = false
+        getReportPartVersions(selectedPartId)
+            .then((data) => {
+                if (ignore) return
+                setVersions(data)
+                setDraft(data.length === 0 ? '' : data[0].content)
+            })
+            .catch((err) => {
+                if (!ignore) setActionError(err.message)
+            })
+        return () => {
+            ignore = true
+        }
+    }, [selectedPartId])
+
     // 보고서를 고릅니다. 이전 보고서의 파트와 오른쪽 상세는 닫습니다.
     function handleSelectReport(reportId) {
         setActionError(null)
@@ -81,12 +110,18 @@ function ReportsPage() {
         if (openForm === 'part') setOpenForm(null)
     }
 
-    // 파트를 오른쪽 상세에 엽니다.
+    // 파트를 오른쪽 상세에 엽니다. 이전 파트의 판과 쓰던 글은 비웁니다.
     function handleSelectPart(partId) {
+        // 이미 연 파트를 다시 누르면 아무것도 하지 않습니다. 판을 비우면 번호가 그대로라 다시 불러오지 않기 때문입니다.
+        // 저장 중에도 다른 파트로 옮기지 않습니다. 늦게 온 저장 결과가 다른 파트의 판 목록에 붙기 때문입니다.
+        if (partId === selectedPartId || saving) return
         setActionError(null)
         setSelectedPartId(partId)
         setConfirmingCancel(false)
         setOpenForm(null)
+        setVersions(null)
+        setViewedVersionId(null)
+        setDraft('')
     }
 
     // 오른쪽에 form을 엽니다. kind는 'report' 또는 'part'입니다.
@@ -139,6 +174,19 @@ function ReportsPage() {
             .finally(() => setCanceling(false))
     }
 
+    // 파트의 글을 새 판으로 저장합니다. 성공하면 판 목록 맨 앞에 더하고 최신 판을 봅니다. 쓰던 글은 그대로 둬서 이어 씁니다.
+    function handleSaveVersion() {
+        setActionError(null)
+        setSaving(true)
+        createReportPartVersion(selectedPartId, draft)
+            .then((created) => {
+                setVersions([created, ...versions])
+                setViewedVersionId(null)
+            })
+            .catch((err) => setActionError(err.message))
+            .finally(() => setSaving(false))
+    }
+
     if (loading) return <PageLoading />
     if (error) return <PageError message={error} />
 
@@ -151,6 +199,10 @@ function ReportsPage() {
     const selectedReport = reports.find((report) => report.id === selectedReportId)
     const selectedPart = parts.find((part) => part.id === selectedPartId)
     const detailOpen = openForm !== null || selectedPart !== undefined
+    // 글쓰기 칸은 기록 단계에서, 내가 담당이고, 취소되지 않은 파트에만 보여 줍니다. 조장도 담당이 아니면 읽기만 합니다(서버도 확인합니다).
+    const canWrite = isRecording && selectedPart !== undefined && selectedPart.assigneeMemberId === me.id && selectedPart.canceledAt === null
+    // 보고 있는 판입니다. 고른 판이 없으면 최신 판(첫 줄)입니다.
+    const viewedVersion = versions === null ? undefined : (versions.find((version) => version.id === viewedVersionId) ?? versions[0])
 
     return (
         <>
@@ -202,7 +254,7 @@ function ReportsPage() {
                     </DetailPanel>
                 )}
                 {selectedPart && (
-                    <DetailPanel title={selectedPart.title} onClose={() => setSelectedPartId(null)}>
+                    <DetailPanel title={selectedPart.title} onClose={() => setSelectedPartId(null)} wide>
                         {confirmingCancel && (
                             <ConfirmBox
                                 title="이 파트를 취소할까요?"
@@ -220,6 +272,13 @@ function ReportsPage() {
                             onCancel={() => setConfirmingCancel(true)}
                             busy={busy}
                         />
+                        {versions === null && <p className="sub">판을 불러오는 중입니다.</p>}
+                        {versions !== null && canWrite && (
+                            <ReportPartWriteForm content={draft} onContentChange={setDraft} onSubmit={handleSaveVersion} saving={saving} />
+                        )}
+                        {versions !== null && (
+                            <ReportPartVersionList versions={versions} viewedVersion={viewedVersion} onView={setViewedVersionId} />
+                        )}
                     </DetailPanel>
                 )}
             </div>

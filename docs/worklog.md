@@ -2937,3 +2937,57 @@ Claude Code가 단위 업무 하나를 끝낼 때마다 오늘 날짜 아래에 
   - 파트 순서를 등록 순서로 시작한 것, 보고서 하나를 가져오는 API를 두지 않은 것
   - 화면: 보고서를 고르면 같은 화면 아래에 파트가 열리는 구조, 파트 등록 뒤 form을 열어 두는 것, 메뉴의 "보고서" 자리(기여 항목 아래)와 아이콘
   - 칸반(X-14)이 파트를 상태별로 보여 줄 때를 위해 상태 열을 두지 않고 `canceledAt`만 둔 것
+
+## 2026.12.01 X-12-2 파트 글쓰기와 판
+- 결정:
+  - API 2개: `POST·GET /report-parts/{partId}/versions`. `docs/api-draft.md` "보고서"에 코드보다 먼저 적음
+  - 글은 20000자까지. 공백만 있으면 400. trim 하지 않고 보낸 그대로 저장함. Markdown은 앞뒤 공백과 줄바꿈도 글의 일부이기 때문임. 선택지: 상한 없음(`text` 열. 요청 하나가 얼마든지 커짐), 2000자(보고 메모와 같음. 파트 하나의 글로는 짧음)
+  - 판 번호 `versionNo`를 파트마다 1부터 서버가 매겨 저장함. 산출물의 순번과 같은 뜻(개수가 아니라 차례). 선택지: 저장하지 않고 화면이 목록의 자리로 번호를 붙임(합본·기록 열람이 판 하나만 볼 때 번호를 알 수 없음)
+  - 번호가 겹치지 않게 파트 행을 잠금(`findWithLockById`, 파트 취소가 쓰던 것). `(report_part_id, version_no)` unique 제약은 migration에만 둠
+  - 직전 판과 글이 같아도 막지 않고 새 판으로 저장함. 막으려면 규칙과 오류가 하나 더 생김
+  - 판에 글쓴이를 두지 않음. 담당만 쓰고 담당은 바뀌지 않아서 파트의 담당과 같음
+  - 판 목록이 글 본문까지 한 번에 돌려줌. 판 하나를 가져오는 주소는 두지 않음
+  - 담당 검사는 `TeamAccessChecker.checkPartAssignee`를 새로 둠. 조장도 담당이 아니면 403
+  - 취소된 파트에는 저장 400, 판 열람은 그대로. 저장해도 알림 없음
+  - 화면은 Markdown을 그리지 않고 쓴 그대로 보여 줌. 라이브러리를 더하지 않음. 미리보기는 X-12-3 합본에서 정함
+  - 자동 저장, 판끼리 비교(diff), 글자 수, 판의 개수 표시는 두지 않음
+  - 새 의존성 없음
+  - 프론트엔드 웹 가이드(`modern-web-guidance`)를 따라 기존 코드와 다르게 만든 곳
+    - `form-fields-automatically-fit-contents`: 글쓰기 칸에 `field-sizing: content`. 글 길이만큼 8~24줄로 자람. 기존 `textarea`는 `rows={3}` 고정. 모르는 브라우저에서는 높이가 고정된 칸이 됨
+    - `forms`: 빈 칸은 `required`로 브라우저가 막고 저장 버튼은 저장 중에만 막음(기존 `ContributionReportForm`은 칸이 비면 버튼을 막음). label은 `htmlFor`/`id`, 안내 문구는 `aria-describedby`로 이음. 보고 있는 판은 색과 밑줄로 함께 표시함
+    - 가이드의 "저장 결과를 `role="status"`로 알림"은 넣지 않음. 새 판이 목록 맨 위에 나오는 것으로 대신함
+  - 오른쪽 상세가 글을 쓰기에 좁아서 `DetailPanel`에 `wide`를 더함(시작 폭 340 → 520px, 겹쳐 열 때 380 → 최대 600px). 보고서 파트 상세에만 씀
+  - 작업 방식: master 세션이 api-draft와 문서를 쓰고, 하위 세션 둘(백엔드 / 가짜 API와 화면, 둘 다 Opus)이 같은 checkout에서 만듦. master가 diff 전문을 읽고 빌드를 다시 돌림
+- 만든·고친 파일:
+  - 새 파일(백엔드): `entity/ReportPartVersion.java`, `repository/ReportPartVersionRepository.java`, `dto/ReportPartVersionCreateRequest.java`, `dto/ReportPartVersionResponse.java`, `db/migration/V6__create_report_part_version.sql`
+  - 고친 파일(백엔드): `service/ReportService.java`(`createVersion`, `findVersions`), `controller/ReportController.java`, `service/TeamAccessChecker.java`(`checkPartAssignee`), `test/.../ReportRuleTests.java`(테스트 7개)
+  - 가짜 API: `frontend/db.json`(`reportPartVersions`), `frontend/mock/middleware.cjs`(처리 2개)
+  - 새 파일(화면): `components/ReportPartWriteForm.jsx`, `components/ReportPartVersionList.jsx`
+  - 고친 파일(화면): `api/reports.js`, `pages/ReportsPage.jsx`, `components/ReportPartDetail.jsx`(문구), `components/DetailPanel.jsx`(`wide`), `index.css`(`.detail.wide`, `.input.write-area`, `.version-list`)
+  - 문서: `docs/api-draft.md`, `docs/erd.md`, `docs/architecture.md`, `CLAUDE.md`("업무 규칙"), `TODO.md`, `README.md`, `backend/README.md`
+- 확인:
+  - `gradlew build` 성공. 테스트 240개, 실패 0. Flyway가 테스트 스키마에 `V6`을 적용함(master가 직접 돌림)
+  - `frontend`에서 `npm run lint`, `npm run build` 통과(master가 직접 돌림)
+  - 브라우저(가짜 API, `db.json` 복사본. 화면 하위 세션의 보고): 조장이 파트 2개 등록 → 담당 조원이 줄바꿈 있는 글로 1판, 한 줄 더해 2판 저장 → 목록 "2판, 1판", 1판을 누르면 1판의 글이 줄바꿈 그대로 보임. 담당이 아닌 조장에게는 글쓰기 칸이 없고, 자기 담당 파트에는 있음. 파트를 취소하면 칸이 사라짐
+  - curl(가짜 API, 같은 보고): 담당 아님 403, 공백만 400, 20001자 400, 없는 파트 404, 다른 조 열람 403, 교수 열람 200
+- 확인하지 않은 것:
+  - 실제 백엔드(`bootRun`)와 화면을 함께 띄운 확인. 백엔드는 규칙 테스트로만 확인함
+  - 평가 단계 과제의 화면, 교수 계정의 화면, 폭 1260px 넘는 배치, 폰 폭
+  - 개발 DB(`public`)에 `V5`, `V6` 적용. 다음에 `bootRun`할 때 Flyway가 적용함
+  - 저장 요청이 겹칠 때의 판 번호(테스트 하나가 트랜잭션 하나라 만들 수 없음. `TODO.md` 5절)
+- 읽을 때 볼 곳:
+  - `ReportService.createVersion`. 잠금 → 담당 검사 → 단계 검사 → 취소 검사 → 번호 매기기 순서. 권한이 단계보다 먼저라 평가 단계에서 담당이 아닌 조장은 400이 아니라 403임
+  - `ReportsPage.jsx`의 `versions`. `null`은 아직 못 불러옴, `[]`은 쓴 글 없음. `viewedVersionId`의 `null`은 "최신 판을 봄"이라 저장 직후 새 판이 보임
+  - `draft`는 서버 값(최신 판의 글)을 복사해 사용자가 고치는 값이라 계산값이 아니라 state임
+  - `index.css`의 `.input.write-area`. 클래스 둘을 붙여 쓴 것은 `textarea.input`의 `min-height`를 이기려는 것임
+- 알려 둘 것:
+  - 판 목록을 불러오다 실패하면 "판을 불러오는 중입니다."가 남고 오류는 위쪽 띠에 나옴
+  - 저장하지 않은 글은 다른 파트를 누르거나 상세를 닫으면 묻지 않고 사라짐
+  - 가짜 API의 검사 순서는 실제와 같이 `content` 검사(400)가 권한(403)보다 먼저임(`@Valid`가 Service보다 먼저 돎)
+  - `modern-web-guidance` 플러그인이 "오래됐다. `GoogleChrome/modern-web-guidance` marketplace로 옮기라"는 경고를 냄. 관리자 설정이라 손대지 않음
+- 문서와 코드가 어긋났던 것(이번에 맞춤):
+  - `TODO.md` 1절 X-6 규칙의 알림 사건 목록에 보고서 파트 담당 지정이 빠져 있었음 → 더함
+- 내가 채운 가정:
+  - 20000자 상한, trim 하지 않는 것, 판 번호를 저장하는 것, 같은 글도 새 판이 되는 것
+  - 글쓴이 칸과 판 하나를 가져오는 주소를 두지 않은 것, 저장 알림이 없는 것
+  - 화면: 글쓰기 칸을 최신 판의 글로 채워 이어 쓰게 한 것, 저장 뒤에도 글을 남기는 것, 저장 중에는 다른 파트로 옮기지 못하게 한 것, 문구("파트 글(Markdown)", "새 판으로 저장", "N판 (최신)"), 칸 높이 8~24줄과 상세 폭

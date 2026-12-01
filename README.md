@@ -100,7 +100,7 @@ flowchart TB
 | R-1 산출물 업로드·열람 | 10. 산출물, 11. 산출물 상세 |
 | R-3 완료확인 | 11. 산출물 상세와 완료확인, 12. 기여 항목 |
 | R-2 기여 항목 | 12. 기여 항목 |
-| X-12 보고서 파트 배분(X-12-1까지 됨) | 보고서. 화면 설명과 사진은 X-12를 끝낸 뒤 더함 |
+| X-12 보고서 파트 배분(X-12-2까지 됨) | 보고서. 화면 설명과 사진은 X-12를 끝낸 뒤 더함 |
 | V-1 조별 기록 열람 | 13. 전체 기록 |
 | R-4 진척 시각화 | 14. 진척 |
 | E-2 동료평가 입력, E-1 근거 패널 | 15. 동료평가와 근거 패널 |
@@ -442,7 +442,7 @@ TODO.md     남은 일, 완성 범위와 규칙
 |---|---|
 | [`docs/getting-started.md`](docs/getting-started.md) | 실행 방법 세 가지, 켜기 전에 확인할 것, 비밀값 |
 | [`docs/architecture.md`](docs/architecture.md) | 구조 그림. 전체 구조, JWT 흐름, 프론트엔드·백엔드 구조. **코드를 처음 읽는다면 여기부터** |
-| [`docs/erd.md`](docs/erd.md) | 데이터 구조. 엔티티 15개의 연결, 열마다 비고, 제약 |
+| [`docs/erd.md`](docs/erd.md) | 데이터 구조. 엔티티 16개의 연결, 열마다 비고, 제약 |
 | [`docs/api-draft.md`](docs/api-draft.md) | API 명세. 코드보다 이 문서를 먼저 씀 |
 | [`docs/postman/`](docs/postman/) | API를 데모 흐름 순서로 모은 Postman 모음과 쓰는 방법 |
 | [`docs/bundle.md`](docs/bundle.md) | 제출용 실행 묶음을 만들고 USB에 담는 방법 |

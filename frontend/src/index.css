@@ -517,6 +517,11 @@ code {
   min-width: 0;
 }
 
+/* 긴 글을 쓰는 상세(보고서 파트)는 더 넓게 시작합니다. 목록 쪽은 그만큼 줄어듭니다. */
+.detail.wide {
+  flex-basis: 520px;
+}
+
 .detail-in {
   display: flex;
   flex-direction: column;
@@ -1204,6 +1209,30 @@ textarea.input {
   resize: vertical;
 }
 
+/*
+  보고서 파트의 글쓰기 칸입니다. field-sizing: content: 쓴 글의 줄 수만큼 칸이 자랍니다.
+  이 속성을 모르는 브라우저는 그냥 높이가 고정된 칸이 되고 안에서 스크롤합니다.
+  textarea.input의 min-height를 이기려고 .input.write-area로 씁니다. 폭은 .input의 width: 100%로 고정하고, 높이는 최소 8줄, 최대 24줄(lh: 한 줄의 높이)입니다. 넘으면 안에서 스크롤합니다.
+*/
+.input.write-area {
+  field-sizing: content;
+  min-block-size: 8lh;
+  max-block-size: 24lh;
+}
+
+/* 판 목록입니다. 판마다 한 줄씩 띄웁니다. */
+.version-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 지금 보고 있는 판입니다. 색만으로 구분하지 않도록 밑줄도 긋습니다. */
+.version-list [aria-pressed="true"] {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
 /* 파일 고르는 칸입니다. label로 감싸서 어디를 눌러도 파일 창이 열립니다. */
 .drop {
   position: relative;
@@ -1747,6 +1776,11 @@ textarea.input {
     bottom: 8px;
     z-index: 20;
     width: 380px;
+  }
+
+  /* 넓은 상세는 겹쳐 열 때도 넓게 둡니다. 화면이 좁으면 양쪽 8px만 남깁니다. */
+  .detail.wide {
+    width: min(600px, calc(100vw - 16px));
   }
 
   .detail-in {

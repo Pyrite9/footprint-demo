@@ -51,6 +51,7 @@
   ],
   "reports": [],
   "reportParts": [],
+  "reportPartVersions": [],
   "confirmations": [
     {"id": 1, "confirmerId": 11, "deliverableId": 3, "contributionId": null, "confirmedAt": "2026-10-25T09:00:00", "canceledAt": null},
     {"id": 2, "confirmerId": 13, "deliverableId": null, "contributionId": 2, "confirmedAt": "2026-10-25T09:00:00", "canceledAt": null}

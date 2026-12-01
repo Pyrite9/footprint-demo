@@ -1102,6 +1102,72 @@ function handleCancelReportPart(req, res, loginMember, partId) {
   return res.json(toReportPartResponse(db, db.get('reportParts').find({ id: partId }).value()))
 }
 
+// 파트 글의 판 한 건의 모양입니다. 실제 ReportPartVersionResponse와 같습니다.
+function toReportPartVersionResponse(version) {
+  const { id, versionNo, content, createdAt } = version
+  return { id, versionNo, content, createdAt }
+}
+
+// 보고서 파트를 찾습니다. 없으면 404를 보내고 null을 돌려줍니다.
+function findReportPartOrSendError(db, res, partId) {
+  const part = db.get('reportParts').find({ id: partId }).value()
+  if (!part) {
+    sendError(res, 404, 'NOT_FOUND', '보고서 파트가 없습니다. id=' + partId)
+    return null
+  }
+  return part
+}
+
+// POST /report-parts/{partId}/versions: 담당 조원이 파트의 글을 저장합니다. 저장할 때마다 새 판이 됩니다.
+function handleCreateReportPartVersion(req, res, loginMember, partId) {
+  const db = req.app.db
+  // @NotBlank @Size 검사입니다. 실제 백엔드처럼 권한 검사보다 먼저입니다.
+  const body = readBodyOrSendError(req, res, { content: 'string' })
+  if (!body) return
+  const { content } = body
+  const errors = []
+  checkNotBlank(errors, 'content', content)
+  checkMaxLength(errors, 'content', content, 20000)
+  if (sendIfNotValid(res, errors)) return
+  const part = findReportPartOrSendError(db, res, partId)
+  if (!part) return
+  const assignee = db.get('teamMembers').find({ id: part.assigneeId }).value()
+  if (assignee.memberId !== loginMember.id) {
+    return sendError(res, 403, 'FORBIDDEN', '담당 조원만 글을 저장할 수 있습니다')
+  }
+  const report = db.get('reports').find({ id: part.reportId }).value()
+  const team = db.get('teams').find({ id: report.teamId }).value()
+  if (!checkRecording(db, res, team)) return
+  if (part.canceledAt !== null) {
+    return sendError(res, 400, 'INVALID_INPUT', '취소된 파트에는 글을 저장할 수 없습니다')
+  }
+
+  // 판 번호는 이 파트의 마지막 번호 + 1입니다. 처음이면 1입니다.
+  const lastVersion = db.get('reportPartVersions').filter({ partId }).maxBy('versionNo').value()
+  const version = {
+    id: nextId(db, 'reportPartVersions'),
+    partId,
+    versionNo: lastVersion ? lastVersion.versionNo + 1 : 1,
+    // 보낸 그대로 저장합니다. 앞뒤 공백과 줄바꿈을 지우지 않습니다(trim 안 함).
+    content,
+    createdAt: nowLocalDateTime(),
+  }
+  db.get('reportPartVersions').push(version).write()
+  return res.json(toReportPartVersionResponse(version))
+}
+
+// GET /report-parts/{partId}/versions: 파트의 판을 최근에 저장한 것부터 돌려줍니다. 취소된 파트의 판도 돌려줍니다.
+function handleGetReportPartVersions(req, res, loginMember, partId) {
+  const db = req.app.db
+  const part = findReportPartOrSendError(db, res, partId)
+  if (!part) return
+  const report = db.get('reports').find({ id: part.reportId }).value()
+  const team = db.get('teams').find({ id: report.teamId }).value()
+  if (!checkTeamAccess(db, res, team, loginMember)) return
+  const versions = db.get('reportPartVersions').filter({ partId }).sortBy('versionNo').reverse().value()
+  return res.json(versions.map(toReportPartVersionResponse))
+}
+
 // 완료확인 한 건의 모양입니다. 실제 ConfirmationResponse와 같습니다.
 function toConfirmationResponse(db, confirmation) {
   const { id, deliverableId, contributionId, confirmerId, confirmedAt, canceledAt } = confirmation
@@ -1924,6 +1990,14 @@ function handleRequest(req, res, next) {
     const partId = parseIdOrSendError(res, 'partId', reportPartCancelIdText)
     if (partId === null) return
     return handleCancelReportPart(req, res, loginMember, partId)
+  }
+
+  const reportPartVersionsIdText = matchId(/^\/report-parts\/([^/]+)\/versions$/, req.path)
+  if ((req.method === 'GET' || req.method === 'POST') && reportPartVersionsIdText !== null) {
+    const partId = parseIdOrSendError(res, 'partId', reportPartVersionsIdText)
+    if (partId === null) return
+    if (req.method === 'POST') return handleCreateReportPartVersion(req, res, loginMember, partId)
+    return handleGetReportPartVersions(req, res, loginMember, partId)
   }
 
   const deliverableConfirmationsIdText = matchId(/^\/deliverables\/([^/]+)\/confirmations$/, req.path)

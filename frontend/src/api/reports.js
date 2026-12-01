@@ -24,3 +24,13 @@ export function createReportPart(reportId, title, teamMemberId) {
 export function cancelReportPart(partId) {
   return request(`/report-parts/${partId}/cancel`, { method: 'POST' })
 }
+
+// 파트의 판 목록 [{ id, versionNo, content, createdAt }]을 최근에 저장한 것부터 가져옵니다. 첫 줄이 최신 판입니다.
+export function getReportPartVersions(partId) {
+  return request(`/report-parts/${partId}/versions`)
+}
+
+// 담당 조원이 파트의 글을 새 판으로 저장하고, 저장된 판을 돌려줍니다.
+export function createReportPartVersion(partId, content) {
+  return request(`/report-parts/${partId}/versions`, { method: 'POST', body: { content } })
+}

@@ -2,9 +2,11 @@ package com.footprint.backend;
 
 import com.footprint.backend.entity.Report;
 import com.footprint.backend.entity.ReportPart;
+import com.footprint.backend.entity.ReportPartVersion;
 import com.footprint.backend.entity.Team;
 import com.footprint.backend.entity.TeamMember;
 import com.footprint.backend.repository.ReportPartRepository;
+import com.footprint.backend.repository.ReportPartVersionRepository;
 import com.footprint.backend.repository.ReportRepository;
 import com.footprint.backend.repository.TeamMemberRepository;
 import com.footprint.backend.repository.TeamRepository;
@@ -29,7 +31,7 @@ import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// 보고서와 파트 배분(X-12-1) 규칙을 실제 요청으로 확인합니다. PostgreSQL과 MinIO가 켜져 있어야 합니다.
+// 보고서와 파트 배분(X-12-1), 파트 글쓰기와 판(X-12-2) 규칙을 실제 요청으로 확인합니다. PostgreSQL과 MinIO가 켜져 있어야 합니다.
 // 시작 데이터의 1조(student01 조장, student02~05 조원)를 씁니다. 시작 데이터에는 보고서가 없습니다.
 // @Transactional: 테스트가 끝나면 데이터베이스 변경을 되돌립니다. 그래서 테스트끼리 서로 영향을 주지 않습니다.
 @SpringBootTest
@@ -46,6 +48,7 @@ class ReportRuleTests {
     private final TeamMemberRepository teamMemberRepository;
     private final ReportRepository reportRepository;
     private final ReportPartRepository reportPartRepository;
+    private final ReportPartVersionRepository reportPartVersionRepository;
 
     private Long teamId;
     private String reportsPath;
@@ -54,12 +57,14 @@ class ReportRuleTests {
     // 테스트 클래스는 JUnit이 만들기 때문에, 생성자 주입을 하려면 생성자에 @Autowired를 붙여야 합니다.
     @Autowired
     ReportRuleTests(MockMvc mockMvc, TeamRepository teamRepository, TeamMemberRepository teamMemberRepository,
-                    ReportRepository reportRepository, ReportPartRepository reportPartRepository) {
+                    ReportRepository reportRepository, ReportPartRepository reportPartRepository,
+                    ReportPartVersionRepository reportPartVersionRepository) {
         this.api = new TestApi(mockMvc);
         this.teamRepository = teamRepository;
         this.teamMemberRepository = teamMemberRepository;
         this.reportRepository = reportRepository;
         this.reportPartRepository = reportPartRepository;
+        this.reportPartVersionRepository = reportPartVersionRepository;
     }
 
     // 시작 데이터의 1조와 조원을 찾아 둡니다. members의 순서는 student01, student02, ...입니다.
@@ -304,6 +309,124 @@ class ReportRuleTests {
         api.get(partsPath(report.getId()), member).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)));
     }
 
+    // 담당 조원이 저장하면 판 1, 다시 저장하면 판 2입니다. 글은 앞뒤 공백까지 보낸 그대로 저장하고, 시각은 서버가 넣습니다.
+    // 목록은 최근에 저장한 판부터입니다. 직전 판과 내용이 같아도 새 판이 됩니다.
+    @Test
+    void assigneeSavesVersionsAndListIsNewestFirst() throws Exception {
+        String assignee = api.login("student02@example.com");
+        int partId = createPart(createReport("중간 보고서"), "3. 구현", members.get(1).getId());
+
+        api.post(versionsPath(partId), assignee, "{ \"content\": \"  ## 3. 구현\\n\", \"createdAt\": \"2000-01-01T00:00:00\" }")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.versionNo").value(1))
+                .andExpect(jsonPath("$.content").value("  ## 3. 구현\n"))
+                .andExpect(jsonPath("$.createdAt").value(matchesPattern("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}")))
+                .andExpect(jsonPath("$.createdAt").value(not(startsWith("2000"))));
+        api.post(versionsPath(partId), assignee, versionBody("둘째 판"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.versionNo").value(2));
+        api.post(versionsPath(partId), assignee, versionBody("둘째 판"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.versionNo").value(3));
+
+        api.get(versionsPath(partId), assignee)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(3)))
+                .andExpect(jsonPath("$[0].versionNo").value(3))
+                .andExpect(jsonPath("$[1].versionNo").value(2))
+                .andExpect(jsonPath("$[2].versionNo").value(1))
+                .andExpect(jsonPath("$[2].content").value("  ## 3. 구현\n"));
+    }
+
+    // 담당 조원만 글을 저장합니다. 담당이 아닌 조장, 같은 조의 다른 조원, 다른 조 학생, 교수는 403이고 판이 생기지 않습니다.
+    @Test
+    void onlyAssigneeSavesVersion() throws Exception {
+        int partId = createPart(createReport("중간 보고서"), "3. 구현", members.get(1).getId());
+
+        for (String email : List.of("student01@example.com", "student03@example.com", "student06@example.com", "professor@example.com")) {
+            TestApi.expectError(api.post(versionsPath(partId), api.login(email), versionBody("글")), 403, "FORBIDDEN");
+        }
+        api.get(versionsPath(partId), api.login("student01@example.com")).andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    // 조장이 자신을 담당으로 정한 파트에는 조장이 글을 저장합니다.
+    @Test
+    void leaderSavesVersionOfOwnPart() throws Exception {
+        int partId = createPart(createReport("중간 보고서"), "1. 개요", members.get(0).getId());
+
+        api.post(versionsPath(partId), api.login("student01@example.com"), versionBody("개요 글"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.versionNo").value(1));
+    }
+
+    // 취소된 파트에는 글을 저장할 수 없습니다. 취소 전에 쓴 판은 목록에 그대로 나옵니다.
+    @Test
+    void canceledPartKeepsVersionsButRejectsNewOne() throws Exception {
+        String assignee = api.login("student02@example.com");
+        int partId = createPart(createReport("중간 보고서"), "3. 구현", members.get(1).getId());
+        api.post(versionsPath(partId), assignee, versionBody("취소 전 글")).andExpect(status().isOk());
+        api.post(cancelPath(partId), api.login("student01@example.com"), "").andExpect(status().isOk());
+
+        expectBadRequest(api.post(versionsPath(partId), assignee, versionBody("취소 뒤 글")), "취소된 파트에는 글을 저장할 수 없습니다");
+        api.get(versionsPath(partId), api.login("professor@example.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].content").value("취소 전 글"));
+    }
+
+    // 글이 비었거나 공백만 있거나 20000자를 넘으면 400이고, 틀린 칸을 message 끝에 붙입니다(X-7). 없는 파트는 404입니다.
+    @Test
+    void wrongVersionIsRejected() throws Exception {
+        String assignee = api.login("student02@example.com");
+        int partId = createPart(createReport("중간 보고서"), "3. 구현", members.get(1).getId());
+
+        expectBadRequest(api.post(versionsPath(partId), assignee, versionBody("   ")),
+                "입력값이 올바르지 않습니다. content: 비어 있습니다");
+        expectBadRequest(api.post(versionsPath(partId), assignee, "{}"),
+                "입력값이 올바르지 않습니다. content: 비어 있습니다");
+        expectBadRequest(api.post(versionsPath(partId), assignee, versionBody("가".repeat(20001))),
+                "입력값이 올바르지 않습니다. content: 20000자 이하여야 합니다");
+        api.post(versionsPath(partId), assignee, versionBody("가".repeat(20000))).andExpect(status().isOk());
+        TestApi.expectError(api.post("/report-parts/999999/versions", assignee, versionBody("글")), 404, "NOT_FOUND");
+        TestApi.expectError(api.post("/report-parts/abc/versions", assignee, versionBody("글")), 400, "INVALID_INPUT");
+    }
+
+    // 판 목록은 같은 조 조원과 그 과제를 만든 교수가 봅니다. 다른 조 학생은 403, 없는 파트는 404입니다.
+    @Test
+    void membersAndProfessorSeeVersions() throws Exception {
+        int partId = createPart(createReport("중간 보고서"), "3. 구현", members.get(1).getId());
+        api.post(versionsPath(partId), api.login("student02@example.com"), versionBody("첫 판")).andExpect(status().isOk());
+
+        for (String email : List.of("student01@example.com", "student03@example.com", "professor@example.com")) {
+            api.get(versionsPath(partId), api.login(email))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(1)))
+                    .andExpect(jsonPath("$[0].content").value("첫 판"));
+        }
+        TestApi.expectError(api.get(versionsPath(partId), api.login("student06@example.com")), 403, "FORBIDDEN");
+        TestApi.expectError(api.get("/report-parts/999999/versions", api.login("student01@example.com")), 404, "NOT_FOUND");
+    }
+
+    // 평가 단계에서는 담당 조원도 글을 저장할 수 없습니다. 권한 검사가 먼저라 담당이 아닌 조장은 403입니다. 판 목록은 그대로 봅니다.
+    // 평가 단계의 조에는 API로 파트와 판을 만들 수 없어서 Repository로 바로 저장해 둡니다.
+    @Test
+    void evaluationPhaseBlocksVersionWrites() throws Exception {
+        Team evaluationTeam = teamRepository.findByInviteCode("demo-evaluation-1").orElseThrow();
+        TeamMember assigneeMember = teamMemberRepository.findByTeamIdOrderByIdAsc(evaluationTeam.getId()).get(1);
+        Report report = reportRepository.save(new Report(evaluationTeam, "최종 보고서"));
+        ReportPart part = reportPartRepository.save(new ReportPart(report, assigneeMember, "1. 개요"));
+        reportPartVersionRepository.save(new ReportPartVersion(part, 1, "기록 단계에 쓴 글"));
+        String assignee = api.login(assigneeMember.getMember().getEmail());
+
+        expectBadRequest(api.post(versionsPath(part.getId()), assignee, versionBody("새 글")), EVALUATION_PHASE_MESSAGE);
+        TestApi.expectError(api.post(versionsPath(part.getId()), api.login("student01@example.com"), versionBody("새 글")), 403, "FORBIDDEN");
+
+        api.get(versionsPath(part.getId()), assignee)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].content").value("기록 단계에 쓴 글"));
+    }
+
     // 400 INVALID_INPUT이고 메시지가 같은지 확인합니다.
     private void expectBadRequest(ResultActions result, String message) throws Exception {
         TestApi.expectError(result, 400, "INVALID_INPUT");
@@ -334,6 +457,16 @@ class ReportRuleTests {
     // 파트 취소 주소입니다.
     private String cancelPath(long partId) {
         return "/report-parts/" + partId + "/cancel";
+    }
+
+    // 파트의 판 저장·목록 주소입니다.
+    private String versionsPath(long partId) {
+        return "/report-parts/" + partId + "/versions";
+    }
+
+    // 판 저장 요청 body를 만듭니다. 줄바꿈이 없는 글에만 씁니다.
+    private String versionBody(String content) {
+        return "{ \"content\": \"" + content + "\" }";
     }
 
     // 보고서 등록 요청 body를 만듭니다.

@@ -2,11 +2,13 @@ package com.footprint.backend.service;
 
 import com.footprint.backend.entity.Report;
 import com.footprint.backend.entity.ReportPart;
+import com.footprint.backend.entity.ReportPartVersion;
 import com.footprint.backend.entity.Team;
 import com.footprint.backend.entity.TeamMember;
 import com.footprint.backend.exception.InvalidInputException;
 import com.footprint.backend.exception.NotFoundException;
 import com.footprint.backend.repository.ReportPartRepository;
+import com.footprint.backend.repository.ReportPartVersionRepository;
 import com.footprint.backend.repository.ReportRepository;
 import com.footprint.backend.repository.TeamMemberRepository;
 import com.footprint.backend.repository.TeamRepository;
@@ -15,12 +17,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
-// 보고서를 만들고, 파트를 나눠 담당을 정하고, 파트를 취소합니다. 파트의 글은 X-12-2에서 더합니다.
+// 보고서를 만들고, 파트를 나눠 담당을 정하고, 파트를 취소합니다. 담당 조원이 파트의 글을 판으로 저장하고, 조원과 교수가 판 목록을 봅니다.
 @Service
 public class ReportService {
 
     private final ReportRepository reportRepository;
     private final ReportPartRepository reportPartRepository;
+    private final ReportPartVersionRepository reportPartVersionRepository;
     private final TeamRepository teamRepository;
     private final TeamMemberRepository teamMemberRepository;
     private final TeamAccessChecker teamAccessChecker;
@@ -28,11 +31,13 @@ public class ReportService {
     private final NotificationService notificationService;
 
     public ReportService(ReportRepository reportRepository, ReportPartRepository reportPartRepository,
+                         ReportPartVersionRepository reportPartVersionRepository,
                          TeamRepository teamRepository, TeamMemberRepository teamMemberRepository,
                          TeamAccessChecker teamAccessChecker, AssignmentPhaseChecker assignmentPhaseChecker,
                          NotificationService notificationService) {
         this.reportRepository = reportRepository;
         this.reportPartRepository = reportPartRepository;
+        this.reportPartVersionRepository = reportPartVersionRepository;
         this.teamRepository = teamRepository;
         this.teamMemberRepository = teamMemberRepository;
         this.teamAccessChecker = teamAccessChecker;
@@ -96,6 +101,33 @@ public class ReportService {
 
         part.cancel();
         return part;
+    }
+
+    // 담당 조원이 파트의 글을 새 판으로 저장합니다. 판 번호는 그 파트의 마지막 번호 + 1이고, 첫 판은 1입니다.
+    @Transactional
+    public ReportPartVersion createVersion(Long partId, String content, Long memberId) {
+        // 저장 요청 두 개가 겹치면 같은 판 번호를 매길 수 있습니다. 파트 행을 잠가 한 번에 하나씩 번호를 매깁니다.
+        ReportPart part = reportPartRepository.findWithLockById(partId)
+                .orElseThrow(() -> new NotFoundException("보고서 파트가 없습니다. id=" + partId));
+        teamAccessChecker.checkPartAssignee(part, memberId);
+        assignmentPhaseChecker.checkRecording(part.getReport().getTeam().getAssignment());
+        if (part.isCanceled()) {
+            throw new InvalidInputException("취소된 파트에는 글을 저장할 수 없습니다");
+        }
+
+        int nextVersionNo = reportPartVersionRepository.findFirstByPartIdOrderByVersionNoDesc(partId)
+                .map(last -> last.getVersionNo() + 1)
+                .orElse(1);
+        // Markdown은 앞뒤 공백과 줄바꿈도 글의 일부라서 trim 하지 않고 보낸 그대로 저장합니다.
+        return reportPartVersionRepository.save(new ReportPartVersion(part, nextVersionNo, content));
+    }
+
+    // 파트의 판을 최근에 저장한 것부터 찾습니다. 취소된 파트의 판도 돌려줍니다. 그 조의 조원과 그 과제를 만든 교수가 볼 수 있습니다.
+    public List<ReportPartVersion> findVersions(Long partId, Long memberId) {
+        ReportPart part = reportPartRepository.findById(partId)
+                .orElseThrow(() -> new NotFoundException("보고서 파트가 없습니다. id=" + partId));
+        teamAccessChecker.checkTeamAccess(part.getReport().getTeam(), memberId);
+        return reportPartVersionRepository.findByPartIdOrderByVersionNoDesc(partId);
     }
 
     // 보고서를 찾습니다. 없으면 NotFoundException을 던집니다.
