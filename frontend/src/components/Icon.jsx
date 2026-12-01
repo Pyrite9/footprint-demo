@@ -6,6 +6,7 @@ const PATHS = {
     timeline: 'M3 12h18M7 8v8M12 8v8M17 8v8',
     list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
     report: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h4',
+    board: 'M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z',
     members: 'M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1M16 4.6a3.5 3.5 0 0 1 0 6.8M21.5 20v-1a5 5 0 0 0-3.5-4.7',
     person: 'M12 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1',
     evaluation: 'M9 3h6v4H9zM9 5H5v16h14V5h-4M9 14l2 2 4-4',

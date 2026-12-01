@@ -1876,6 +1876,63 @@ textarea.input {
   border-top: 1px solid var(--line);
 }
 
+/* 칸반 보드(BoardPage)입니다. 열의 수는 화면 폭이 아니라 본문 폭으로 정합니다. 메뉴가 붙는 폭에 따라 본문 폭이 달라지기 때문입니다. */
+/* container: 이 상자를 크기 기준으로 삼아, 안쪽의 @container 규칙이 이 상자의 폭을 봅니다. 기준 상자는 자기 자신의 폭으로 바뀌지 못해서 .board를 한 겹 감쌉니다. */
+.board-wrap {
+  container: board / inline-size;
+}
+
+/* 좁으면 열을 세로로 쌓습니다. 순서는 HTML 순서(시작 전 → 글 쓰는 중 → 보고됨 → 취소됨) 그대로입니다. */
+.board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+
+@container board (inline-size > 560px) {
+  .board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container board (inline-size > 960px) {
+  .board {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.board-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+.board-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.board-card header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.board-card h3 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 /* ---------- 6) 폰 폭 ---------- */
 
 /*
