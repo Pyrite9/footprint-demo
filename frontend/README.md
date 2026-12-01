@@ -75,6 +75,7 @@ http://localhost:5173 을 열면 로그인 화면이 나옴. 아래 "시작 계�
 - 동료평가는 `db.json`의 `evaluations`에 `evaluatorId`, `targetId`(둘 다 조 참여 번호)로 저장됨. 시작 상태는 빈 목록. 화면과 API는 점수를 돌려주지 않고 제출 여부만 돌려줌
 - 평가 임시 저장은 `db.json`의 `evaluationDrafts`에 저장됨. 시작 상태는 빈 목록. 저장한 본인에게만 돌려줌
 - 댓글은 `db.json`의 `comments`에 `authorId`(조 참여 번호)와 `deliverableId`, `contributionId`, `reportPartId` 중 하나로 저장됨. 시작 상태는 빈 목록. 근거 패널과 기록 열람에는 담지 않음
+- 댓글에서 부른 조원은 댓글 행의 `mentionTeamMemberIds`(조 참여 번호 배열, 요청 순서)에 저장됨. 실제 백엔드는 따로 테이블(`record_comment_mention`)에 둠. 이 칸이 없는 예전 행은 아무도 부르지 않은 댓글로 봄
 - 근거 패널은 따로 저장하지 않음. `deliverables`, `contributions`, `confirmations`, `reportParts`, `reportPartVersions`에서 그 조원의 기록을 모아 돌려줌
 - 기록 열람도 따로 저장하지 않음. 조의 기록을 모아 한 줄씩 펼쳐 돌려줌. 시작 데이터의 시각은 실제 백엔드와 달라서 시작 줄의 순서는 다를 수 있음
 - 평가 결과는 `evaluations`를 읽어 입력된 그대로 돌려줌. CSV도 실제 백엔드와 같은 글자로 만듦

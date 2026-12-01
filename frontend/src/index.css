@@ -1343,6 +1343,24 @@ textarea.input {
   max-block-size: 12lh;
 }
 
+/* 댓글에서 부를 조원 묶음입니다(X-14-3). fieldset의 기본 테두리를 다른 칸과 같은 선 색으로 바꾸고, 조원을 한 줄씩 놓습니다. */
+.mention-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+/* 체크박스 바로 뒤에 이름을 놓습니다. 이름을 눌러도 체크박스가 바뀝니다(label의 for). */
+.mention-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* 판 목록입니다. 판마다 한 줄씩 띄웁니다. */
 .version-list {
   display: flex;

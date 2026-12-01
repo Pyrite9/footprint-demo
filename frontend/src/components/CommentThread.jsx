@@ -4,17 +4,25 @@ import { formatDateTime, initialOf } from '../format'
 // 기록 하나에 달린 댓글을 먼저 쓴 것부터 그리고, 쓸 수 있으면 아래에 댓글 form을 둡니다. 데이터와 동작은 page에서 props로 받습니다.
 // comments가 null이면 아직 불러오는 중입니다. 댓글의 개수는 세지 않습니다.
 // note: 댓글을 달 수 없는 까닭(평가 단계, 삭제, 취소)입니다. 없으면 null입니다. lastAddedId: 방금 단 댓글의 번호입니다.
-function CommentThread({ comments, canWrite, note, draft, onDraftChange, onSubmit, submitting, lastAddedId }) {
+// mentionCandidates: 부를 수 있는 조원(나를 뺀 같은 조 조원)입니다. mentionIds: 고른 조 참여 번호를 고른 순서대로 담은 배열입니다.
+function CommentThread({ comments, canWrite, note, draft, onDraftChange, mentionCandidates, mentionIds, onMentionIdsChange, onSubmit, submitting, lastAddedId }) {
     // useId: 제목과 칸, 안내 문구의 id를 화면마다 겹치지 않게 만듭니다.
     const headingId = useId()
     const contentId = useId()
     const hintId = useId()
+    const mentionHintId = useId()
+    const mentionIdPrefix = useId()
     const lastAdded = comments === null ? undefined : comments.find((comment) => comment.id === lastAddedId)
 
     // required가 빈 칸을 브라우저가 먼저 막습니다. 공백만 있는 댓글은 서버가 400으로 돌려줍니다.
     function handleSubmit(event) {
         event.preventDefault()
         onSubmit()
+    }
+
+    // 조원 하나를 고르거나 고른 것을 풉니다. 고르면 배열 끝에 더하고, 풀면 그 번호만 뺀 새 배열을 넘깁니다.
+    function handleMentionToggle(teamMemberId, checked) {
+        onMentionIdsChange(checked ? [...mentionIds, teamMemberId] : mentionIds.filter((id) => id !== teamMemberId))
     }
 
     return (
@@ -33,6 +41,9 @@ function CommentThread({ comments, canWrite, note, draft, onDraftChange, onSubmi
                             </div>
                             {/* Markdown을 그리지 않고 쓴 글자 그대로 보여 줍니다. .memo가 줄바꿈을 그대로 둡니다. */}
                             <div className="memo">{comment.content}</div>
+                            {comment.mentions.length > 0 && (
+                                <p className="sub small">부른 조원: {comment.mentions.map((mention) => mention.name).join(', ')}</p>
+                            )}
                         </li>
                     ))}
                 </ol>
@@ -55,6 +66,27 @@ function CommentThread({ comments, canWrite, note, draft, onDraftChange, onSubmi
                         onChange={(event) => onDraftChange(event.target.value)}
                     />
                     <p id={hintId} className="sub small">단 댓글은 고치거나 지울 수 없습니다. 1000자까지 씁니다.</p>
+                    {/* 조원이 나 혼자이면 부를 사람이 없어서 묶음을 그리지 않습니다. */}
+                    {/* fieldset과 legend: 체크박스 여러 개를 한 묶음으로 묶고, 화면 읽기 프로그램이 묶음 이름("부를 조원")을 함께 읽습니다. */}
+                    {mentionCandidates.length > 0 && (
+                        <fieldset className="mention-picker" aria-describedby={mentionHintId}>
+                            <legend>부를 조원</legend>
+                            {mentionCandidates.map((member) => (
+                                <div key={member.id} className="mention-option">
+                                    <input
+                                        type="checkbox"
+                                        id={mentionIdPrefix + member.id}
+                                        name="mentionTeamMemberIds"
+                                        value={member.id}
+                                        checked={mentionIds.includes(member.id)}
+                                        onChange={(event) => handleMentionToggle(member.id, event.target.checked)}
+                                    />
+                                    <label htmlFor={mentionIdPrefix + member.id}>{member.name}</label>
+                                </div>
+                            ))}
+                            <p id={mentionHintId} className="sub small">고른 조원에게 알림이 갑니다. 알림에는 댓글의 글이 담기지 않습니다.</p>
+                        </fieldset>
+                    )}
                     <div><button type="submit" className="btn primary" disabled={submitting}>댓글 달기</button></div>
                 </form>
             )}

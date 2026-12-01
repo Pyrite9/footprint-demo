@@ -1344,28 +1344,58 @@ function handleGetContributionConfirmations(req, res, loginMember, contributionI
 
 // ---- 댓글(X-14-2). 산출물, 기여 항목, 보고서 파트에 조원이 다는 댓글입니다. ----
 
-// 댓글 한 건의 모양입니다. 실제 CommentResponse와 같습니다.
+// 댓글 한 건의 모양입니다. 실제 CommentResponse와 같습니다. mentions는 부른 조원을 요청에 넣은 순서대로 담습니다(X-14-3).
 function toCommentResponse(db, comment) {
-  const { id, authorId, content, createdAt } = comment
+  const { id, authorId, content, createdAt, mentionTeamMemberIds } = comment
   const author = db.get('teamMembers').find({ id: authorId }).value()
   const member = db.get('members').find({ id: author.memberId }).value()
-  return { id, authorMemberId: member.id, authorName: member.name, content, createdAt }
+  // X-14-3 전에 저장된 댓글 행에는 mentionTeamMemberIds 칸이 없어서 빈 배열로 봅니다.
+  const mentions = (mentionTeamMemberIds ?? []).map((teamMemberId) => {
+    const mentioned = db.get('teamMembers').find({ id: teamMemberId }).value()
+    const mentionedMember = db.get('members').find({ id: mentioned.memberId }).value()
+    return { memberId: mentionedMember.id, name: mentionedMember.name }
+  })
+  return { id, authorMemberId: member.id, authorName: member.name, content, createdAt, mentions }
 }
 
-// 댓글 요청 body의 content를 읽어 @NotBlank @Size(max = 1000) 검사를 합니다. 틀리면 400을 보내고 null을 돌려줍니다.
-function readCommentContentOrSendError(req, res) {
-  const body = readBodyOrSendError(req, res, { content: 'string' })
+// 댓글 요청 body를 읽어 content에 @NotBlank @Size(max = 1000) 검사를 합니다. 틀리면 400을 보내고 null을 돌려줍니다.
+// mentionTeamMemberIds는 정수 배열이고, 없거나 null이면 빈 배열로 돌려줍니다(아무도 부르지 않음).
+function readCommentBodyOrSendError(req, res) {
+  const body = readBodyOrSendError(req, res, { content: 'string', mentionTeamMemberIds: { list: 'integer' } })
   if (!body) return null
-  const { content } = body
+  const { content, mentionTeamMemberIds } = body
   const errors = []
   checkNotBlank(errors, 'content', content)
   checkMaxLength(errors, 'content', content, 1000)
+  // 배열 안의 null은 실제 백엔드의 List<@NotNull Long>처럼 "mentionTeamMemberIds[0]: 값이 없습니다"로 막습니다.
+  const ids = mentionTeamMemberIds ?? []
+  ids.forEach((teamMemberId, index) => checkNotNull(errors, 'mentionTeamMemberIds[' + index + ']', teamMemberId))
   if (sendIfNotValid(res, errors)) return null
-  return content
+  return { content, mentionTeamMemberIds: ids }
 }
 
-// 댓글 행을 저장하고 응답을 보냅니다. target은 { deliverableId }, { contributionId }, { reportPartId } 중 하나입니다.
-function saveComment(db, res, author, target, content) {
+// 부를 조원을 검사합니다. 실제 백엔드와 같은 순서(두 번 → 이 조의 조원 → 자신)이고, 틀리면 400을 보내고 null을 돌려줍니다.
+// 맞으면 부를 조원의 조 참여 행을 요청 순서대로 돌려줍니다.
+function checkMentionsOrSendError(db, res, team, author, mentionTeamMemberIds) {
+  if (new Set(mentionTeamMemberIds).size !== mentionTeamMemberIds.length) {
+    sendError(res, 400, 'INVALID_INPUT', '같은 조원을 두 번 부를 수 없습니다')
+    return null
+  }
+  const mentioned = mentionTeamMemberIds.map((teamMemberId) => db.get('teamMembers').find({ id: teamMemberId, teamId: team.id }).value())
+  if (mentioned.includes(undefined)) {
+    sendError(res, 400, 'INVALID_INPUT', '이 조의 조원만 부를 수 있습니다')
+    return null
+  }
+  if (mentionTeamMemberIds.includes(author.id)) {
+    sendError(res, 400, 'INVALID_INPUT', '자기 자신은 부를 수 없습니다')
+    return null
+  }
+  return mentioned
+}
+
+// 댓글 행을 저장하고, 부른 조원마다 알림을 저장한 뒤 응답을 보냅니다. target은 { deliverableId }, { contributionId }, { reportPartId } 중 하나입니다.
+// recordText는 알림 문장에 들어갈 기록 이름입니다. 예: 산출물 "설계서.pdf"
+function saveComment(db, res, team, author, mentioned, target, recordText, content) {
   const comment = {
     id: nextId(db, 'comments'),
     authorId: author.id,
@@ -1375,9 +1405,12 @@ function saveComment(db, res, author, target, content) {
     ...target,
     // 앞뒤 공백은 지우고 저장합니다. 실제 백엔드와 같습니다.
     content: content.trim(),
+    // 부른 조원의 조 참여 번호입니다. 실제 백엔드는 따로 테이블(record_comment_mention)에 두지만 가짜 API는 댓글 행에 배열로 둡니다.
+    mentionTeamMemberIds: mentioned.map((teamMember) => teamMember.id),
     createdAt: nowLocalDateTime(),
   }
   db.get('comments').push(comment).write()
+  notifyCommentMentioned(db, team, author, mentioned, recordText)
   return res.json(toCommentResponse(db, comment))
 }
 
@@ -1391,8 +1424,8 @@ function sendComments(db, res, target) {
 function handleCreateDeliverableComment(req, res, loginMember, deliverableId) {
   const db = req.app.db
   // 형식 검사가 권한 검사보다 먼저입니다. 실제 백엔드의 @Valid와 같은 순서입니다.
-  const content = readCommentContentOrSendError(req, res)
-  if (content === null) return
+  const body = readCommentBodyOrSendError(req, res)
+  if (body === null) return
   const deliverable = db.get('deliverables').find({ id: deliverableId }).value()
   if (!deliverable) {
     return sendError(res, 404, 'NOT_FOUND', '산출물이 없습니다. id=' + deliverableId)
@@ -1404,7 +1437,9 @@ function handleCreateDeliverableComment(req, res, loginMember, deliverableId) {
   if (deliverable.deletedAt !== null) {
     return sendError(res, 400, 'INVALID_INPUT', '삭제된 산출물에는 댓글을 달 수 없습니다')
   }
-  return saveComment(db, res, author, { deliverableId }, content)
+  const mentioned = checkMentionsOrSendError(db, res, team, author, body.mentionTeamMemberIds)
+  if (!mentioned) return
+  return saveComment(db, res, team, author, mentioned, { deliverableId }, '산출물 "' + deliverable.fileName + '"', body.content)
 }
 
 // GET /deliverables/{deliverableId}/comments: 산출물의 댓글입니다. 조원과 교수가 모든 단계에서 봅니다.
@@ -1423,8 +1458,8 @@ function handleGetDeliverableComments(req, res, loginMember, deliverableId) {
 // POST /contributions/{contributionId}/comments: 그 조의 조원이 기록 단계에서 취소되지 않은 기여 항목에 댓글을 답니다.
 function handleCreateContributionComment(req, res, loginMember, contributionId) {
   const db = req.app.db
-  const content = readCommentContentOrSendError(req, res)
-  if (content === null) return
+  const body = readCommentBodyOrSendError(req, res)
+  if (body === null) return
   const contribution = db.get('contributions').find({ id: contributionId }).value()
   if (!contribution) {
     return sendError(res, 404, 'NOT_FOUND', '기여 항목이 없습니다. id=' + contributionId)
@@ -1435,7 +1470,9 @@ function handleCreateContributionComment(req, res, loginMember, contributionId) 
   if (contribution.canceledAt !== null) {
     return sendError(res, 400, 'INVALID_INPUT', '취소된 항목에는 댓글을 달 수 없습니다')
   }
-  return saveComment(db, res, author, { contributionId }, content)
+  const mentioned = checkMentionsOrSendError(db, res, team, author, body.mentionTeamMemberIds)
+  if (!mentioned) return
+  return saveComment(db, res, team, author, mentioned, { contributionId }, '기여 항목 "' + contribution.title + '"', body.content)
 }
 
 // GET /contributions/{contributionId}/comments: 기여 항목의 댓글입니다. 조원과 교수가 모든 단계에서 봅니다.
@@ -1453,8 +1490,8 @@ function handleGetContributionComments(req, res, loginMember, contributionId) {
 // POST /report-parts/{partId}/comments: 그 조의 조원이 기록 단계에서 취소되지 않은 보고서 파트에 댓글을 답니다.
 function handleCreateReportPartComment(req, res, loginMember, partId) {
   const db = req.app.db
-  const content = readCommentContentOrSendError(req, res)
-  if (content === null) return
+  const body = readCommentBodyOrSendError(req, res)
+  if (body === null) return
   const part = findReportPartOrSendError(db, res, partId)
   if (!part) return
   const report = db.get('reports').find({ id: part.reportId }).value()
@@ -1464,7 +1501,10 @@ function handleCreateReportPartComment(req, res, loginMember, partId) {
   if (part.canceledAt !== null) {
     return sendError(res, 400, 'INVALID_INPUT', '취소된 파트에는 댓글을 달 수 없습니다')
   }
-  return saveComment(db, res, author, { reportPartId: partId }, content)
+  const mentioned = checkMentionsOrSendError(db, res, team, author, body.mentionTeamMemberIds)
+  if (!mentioned) return
+  return saveComment(db, res, team, author, mentioned, { reportPartId: partId },
+    '보고서 "' + report.title + '"의 파트 "' + part.title + '"', body.content)
 }
 
 // GET /report-parts/{partId}/comments: 보고서 파트의 댓글입니다. 조원과 교수가 모든 단계에서 봅니다.
@@ -1988,6 +2028,13 @@ function notifyReportPartAssigned(db, report, part, leaderMemberId) {
   const team = db.get('teams').find({ id: report.teamId }).value()
   saveNotification(db, assignee.memberId, 'REPORT_PART_ASSIGNED',
     notificationPrefixOf(db, team) + '보고서 "' + report.title + '"의 파트 "' + part.title + '" 담당이 되었습니다.', team.id)
+}
+
+// 댓글에서 부른 조원마다 알림을 저장합니다(X-14-3). 댓글의 글은 담지 않습니다. recordText는 예: 기여 항목 "회의록 정리"
+function notifyCommentMentioned(db, team, author, mentioned, recordText) {
+  const authorMember = db.get('members').find({ id: author.memberId }).value()
+  const message = notificationPrefixOf(db, team) + authorMember.name + ' 님이 ' + recordText + '의 댓글에서 불렀습니다.'
+  mentioned.forEach((teamMember) => saveNotification(db, teamMember.memberId, 'COMMENT_MENTIONED', message, team.id))
 }
 
 // 완료 보고된 항목의 조에서 보고한 조원을 뺀 조원 전원(조장 포함)에게 알림을 저장합니다. 보고 메모는 담지 않습니다.

@@ -3191,3 +3191,55 @@ Claude Code가 단위 업무 하나를 끝낼 때마다 오늘 날짜 아래에 
   - 테이블 이름 `record_comment`, 응답 칸 `authorMemberId`, `authorName`
   - 오류 문장: "삭제된 산출물에는 댓글을 달 수 없습니다", "취소된 항목에는 댓글을 달 수 없습니다", "취소된 파트에는 댓글을 달 수 없습니다"
   - 화면 문구: "댓글", "아직 댓글이 없습니다.", "댓글 쓰기", "댓글 달기", "단 댓글은 고치거나 지울 수 없습니다. 1000자까지 씁니다.", "평가 단계에서는 댓글을 달 수 없습니다."
+
+## 2026.12.01 X-14-3 @멘션
+
+- 무엇: 댓글을 달 때 같은 조 조원을 골라 부르면 그 조원에게 화면 안 알림이 감. 새 주소 없이 댓글 등록 3개의 요청에 `mentionTeamMemberIds`, 댓글 응답에 `mentions`를 더함. 새 테이블 `record_comment_mention`, migration V9. X-14가 끝남
+- 결정:
+  - 부를 조원을 정하는 방법. 선택지: 글 안의 `@이름`을 서버가 읽기(이름이 같은 조원을 가를 수 없고, 이름의 공백·오타 처리가 필요함), 화면이 고른 조 참여 번호를 따로 보내기(고름. 서버가 글을 해석하지 않고 보낸 그대로 저장한다는 원칙과 맞음). 글 안의 `@이름`은 읽지도 꾸미지도 않음
+  - 번호는 조 참여 번호(`teamMemberId`)임. 기여 항목·파트 등록 요청이 담당을 조 참여 번호로 받는 것과 같음
+  - 자신, 다른 조의 조원(없는 번호 포함), 같은 조원 두 번은 400 `INVALID_INPUT`. 검사 순서는 두 번 → 이 조의 조원 → 자신이고 삭제·취소 검사 다음임. 선택지: 조용히 빼고 저장하기(보낸 것과 저장된 것이 달라짐), 400으로 거부하기(고름)
+  - 배열 안의 null은 형식 오류 400(`mentionTeamMemberIds[0]: 값이 없습니다`). `List<@NotNull Long>`이 기존 handler를 그대로 탐
+  - 부른 기록은 테이블 `record_comment_mention`(댓글, 불린 조 참여)에 둠. 시각 칸 없음(댓글의 `createdAt`과 같음). 고치거나 지우지 않음. `(comment_id, team_member_id)` unique
+  - `Comment`에 `@OneToMany`를 달지 않음(이 코드에 하나도 없음). Service가 묶음 record `CommentWithMentions`를 돌려주고 `CommentResponse.from`이 바꿈. 목록의 멘션은 기록 하나의 것을 한 번에 조회해 for 반복으로 댓글마다 나눔
+  - 알림 종류 `COMMENT_MENTIONED`. 문장은 "<이름> 님이 <기록>의 댓글에서 불렀습니다."이고 댓글의 글은 담지 않음(알림에 보고 메모를 담지 않는 것과 같은 까닭). `NotificationService.notifyCommentMentioned` 하나가 기록을 가리키는 말(`산출물 "파일 이름"` 등)을 받음. 종류마다 그 말만 달라서 메서드를 셋으로 나누지 않음
+  - 알림을 누르면 그 조의 기여 항목 화면으로 감(기존 기본값). 알림에 기록의 종류가 없어서임. 선택지: 알림에 종류·번호 칸을 더해 그 기록으로 바로 가기(알림 테이블과 응답이 바뀌고, 화면이 번호로 상세를 여는 기능도 산출물·보고서에 필요함), 기본값 쓰기(고름). 아래 "알려 둘 것"
+  - 실시간 전송 없음. 기존 알림과 같이 화면이 열 때 조회함
+  - 가짜 API는 부른 조원을 댓글 행의 `mentionTeamMemberIds` 배열에 둠(실제는 별도 테이블)
+  - 새 의존성 없음
+  - 프론트엔드 웹 가이드(`modern-web-guidance`)를 따라 만든 곳
+    - `forms`: checkbox 묶음을 `<fieldset>`/`<legend>`로 묶고, `<label for>`와 `name`을 붙이고, 안내 문구를 `aria-describedby`로 이음. 이 저장소에서 checkbox 묶음은 처음임
+    - `brand-consistent-forms`는 따르지 않음. `accent-color`를 쓰면 fallback CSS가 늘어서 브라우저 기본 checkbox를 그대로 둠
+  - 작업 방식: master가 api-draft와 문서를 쓰고 Agent 도구 subagent 둘(백엔드 / 가짜 API와 화면, 둘 다 Opus)이 같은 checkout에서 만듦. master가 diff 전문을 읽고 확인을 다시 함
+  - branch: `feat/record-comments` 위에 `feat/comment-mentions`. push 하지 않음
+- 만든·고친 파일:
+  - 새 파일(백엔드): `entity/CommentMention.java`, `repository/CommentMentionRepository.java`, `service/CommentWithMentions.java`, `dto/CommentMentionResponse.java`, `db/migration/V9__add_comment_mention.sql`
+  - 고친 파일(백엔드): `dto/CommentCreateRequest.java`, `dto/CommentResponse.java`, `controller/CommentController.java`, `service/CommentService.java`(`checkMentions`, `saveMentions`, `withMentions`), `service/NotificationService.java`(`notifyCommentMentioned`), `entity/NotificationType.java`, `test/.../CommentRuleTests.java`(5개 더해 20개)
+  - 가짜 API: `frontend/mock/middleware.cjs`(`readCommentBodyOrSendError`, `checkMentionsOrSendError`, `notifyCommentMentioned`, `saveComment`, `toCommentResponse`)
+  - 고친 파일(화면): `api/comments.js`, `components/CommentThread.jsx`("부를 조원" 묶음, "부른 조원: …" 줄), `pages/DeliverablesPage.jsx`, `pages/ContributionsPage.jsx`, `pages/ReportsPage.jsx`(`commentMentionIds`, `mentionCandidates`), `pages/NotificationsPage.jsx`(안내 문장), `format.js`("댓글에서 부름"), `index.css`(`.mention-picker`, `.mention-option`)
+  - 문서: `docs/api-draft.md`("댓글", "알림"), `docs/erd.md`, `docs/architecture.md`, `CLAUDE.md`("업무 규칙"), `TODO.md`, `README.md`, `backend/README.md`, `frontend/README.md`
+- 확인:
+  - `gradlew build` 성공. 테스트 271개, 실패 0. 백엔드 subagent가 돌렸고, master는 다시 돌려 `UP-TO-DATE`와 결과 파일의 271/0을 확인함
+  - `frontend`에서 `npm run lint`, `npm run build` 통과(master가 직접 돌림)
+  - 실제 백엔드(빌드한 jar, 개발 DB)와 화면(master가 직접): V9가 개발 DB에 적용됨. X-14-2 때 단 댓글은 `mentions: []`로 옴. 두 번·자신·없는 번호·null 원소가 명세 문장대로 400. 조장 계정으로 산출물 상세에서 조원 둘을 체크하고 댓글을 달면 "부른 조원: 박도윤, 이서연"(체크한 순서)이 붙고 체크가 풀림. 불린 조원 계정의 알림 화면에 "댓글에서 부름"과 문장이 한 줄 생김
+  - 가짜 API(화면 subagent의 보고): node 스크립트 27개 통과. 그 뒤 master가 null 원소 처리를 실제 백엔드와 같게 고쳤고(아래), 이 고친 부분은 다시 돌려 보지 않음
+- master가 검수하며 고친 것:
+  - 가짜 API가 `[null]`을 "이 조의 조원만 부를 수 있습니다"로 돌려주던 것을 실제 백엔드와 같은 형식 오류 문장으로 맞춤
+  - 알림 화면의 안내 문장에 "댓글에서 부름"을 더함
+- 확인하지 않은 것:
+  - 기여 항목·보고서 파트 댓글의 알림 문장(테스트로만 확인), 알림을 눌러 가는 곳, 조원이 혼자인 조에서 묶음이 안 보이는지, 라이트 테마, 폰 폭, 화면 읽기 프로그램
+- 읽을 때 볼 곳:
+  - `CommentService.checkMentions`. 반복이 셋이고 차례가 곧 오류의 순서임. `Set.add`가 false를 돌려주면 이미 있던 값임
+  - `CommentService.saveMentions`가 알림까지 부름. create 메서드의 `@Transactional` 안이라 알림 저장이 실패하면 댓글도 되돌아감
+  - `CommentMentionRepository`의 메서드 이름 `findByCommentDeliverableId…`. `comment.deliverable.id`를 따라감
+  - `V9`가 `notification_type_check`를 지우고 다시 만듦(V5와 같음)
+  - `CommentThread`의 `handleMentionToggle`. 체크하면 배열 끝에 더하고 풀면 그 번호를 뺀 새 배열을 넘김
+- 알려 둘 것:
+  - 산출물이나 보고서 파트의 댓글에서 불려도 알림을 누르면 기여 항목 화면으로 감. 어느 기록인지는 알림 문장으로 앎. 고치려면 알림에 칸을 더해야 해서 관리자가 정할 일임
+  - 목록 응답에서 불린 조원의 이름은 멘션마다 지연 조회됨(쓴 조원 이름과 같은 방식)
+  - 개발 DB 1조에 검수용 댓글과 알림이 더 남음(지우는 기능 없음)
+- 내가 채운 가정:
+  - 위 "결정"의 규칙 전부(번호로 부르기, 자신·다른 조·중복 400과 그 순서, 부른 기록을 지우지 않음, 알림에 글을 담지 않음)
+  - 칸 이름 `mentionTeamMemberIds`, `mentions: [{ memberId, name }]`, 종류 이름 `COMMENT_MENTIONED`, 테이블 이름 `record_comment_mention`
+  - 오류 문장 셋과 알림 문장 셋
+  - 화면 문구: "부를 조원", "고른 조원에게 알림이 갑니다. 알림에는 댓글의 글이 담기지 않습니다.", "부른 조원: <이름들>", "댓글에서 부름"

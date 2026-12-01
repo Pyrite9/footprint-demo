@@ -77,6 +77,8 @@ function ReportsPage() {
     const [commentSubmitting, setCommentSubmitting] = useState(false)
     // 방금 단 댓글의 번호입니다. 화면 읽기 프로그램에 "댓글을 달았습니다"를 알릴 때 씁니다.
     const [lastCommentId, setLastCommentId] = useState(null)
+    // 댓글에서 부를 조원의 조 참여 번호입니다. 고른 순서대로 둡니다.
+    const [commentMentionIds, setCommentMentionIds] = useState([])
 
     useEffect(() => {
         Promise.all([getMe(), getTeam(teamId), getTeamMembers(teamId), getReports(teamId)])
@@ -170,6 +172,7 @@ function ReportsPage() {
         setComments(null)
         setCommentDraft('')
         setLastCommentId(null)
+        setCommentMentionIds([])
     }
 
     // 오른쪽에 form을 엽니다. kind는 'report' 또는 'part'입니다.
@@ -238,14 +241,15 @@ function ReportsPage() {
             .finally(() => setSaving(false))
     }
 
-    // 열어 둔 파트에 댓글을 답니다. 성공하면 새 댓글을 목록 맨 끝(최근)에 더하고 칸을 비웁니다.
+    // 열어 둔 파트에 댓글을 답니다. 성공하면 새 댓글을 목록 맨 끝(최근)에 더하고 칸과 부를 조원을 비웁니다.
     function handleSubmitComment() {
         setActionError(null)
         setCommentSubmitting(true)
-        createReportPartComment(selectedPartId, commentDraft)
+        createReportPartComment(selectedPartId, commentDraft, commentMentionIds)
             .then((created) => {
                 setComments([...comments, created])
                 setCommentDraft('')
+                setCommentMentionIds([])
                 setLastCommentId(created.id)
             })
             .catch((err) => setActionError(err.message))
@@ -329,6 +333,8 @@ function ReportsPage() {
     // 글쓰기 칸은 기록 단계에서, 내가 담당이고, 취소되지 않은 파트에만 보여 줍니다. 조장도 담당이 아니면 읽기만 합니다(서버도 확인합니다).
     const canWrite = isRecording && selectedPart !== undefined && selectedPart.assigneeMemberId === me.id && selectedPart.canceledAt === null
     const isMember = myTeamMember !== undefined
+    // 댓글에서 부를 수 있는 조원입니다. 같은 조에서 나를 뺀 조원입니다.
+    const mentionCandidates = isMember ? members.filter((member) => member.id !== myTeamMember.id) : []
     // 보고 있는 판입니다. 고른 판이 없으면 최신 판(첫 줄)입니다.
     const viewedVersion = versions === null ? undefined : (versions.find((version) => version.id === viewedVersionId) ?? versions[0])
     // 합본 글과 아직 글이 없는 파트입니다. 합본을 열지 않았으면 쓰지 않습니다.
@@ -438,6 +444,9 @@ function ReportsPage() {
                             note={commentNoteOf(isMember, isRecording, selectedPart.canceledAt !== null)}
                             draft={commentDraft}
                             onDraftChange={setCommentDraft}
+                            mentionCandidates={mentionCandidates}
+                            mentionIds={commentMentionIds}
+                            onMentionIdsChange={setCommentMentionIds}
                             onSubmit={handleSubmitComment}
                             submitting={commentSubmitting}
                             lastAddedId={lastCommentId}

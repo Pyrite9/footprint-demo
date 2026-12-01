@@ -27,21 +27,21 @@ public class CommentController {
     @PostMapping("/deliverables/{deliverableId}/comments")
     public CommentResponse createForDeliverable(@AuthenticationPrincipal Long memberId, @PathVariable Long deliverableId,
                                                 @Valid @RequestBody CommentCreateRequest request) {
-        return CommentResponse.from(commentService.createForDeliverable(deliverableId, request.content(), memberId));
+        return CommentResponse.from(commentService.createForDeliverable(deliverableId, request.content(), request.mentionTeamMemberIds(), memberId));
     }
 
     // 기여 항목에 댓글을 달고 저장된 댓글을 돌려줍니다.
     @PostMapping("/contributions/{contributionId}/comments")
     public CommentResponse createForContribution(@AuthenticationPrincipal Long memberId, @PathVariable Long contributionId,
                                                  @Valid @RequestBody CommentCreateRequest request) {
-        return CommentResponse.from(commentService.createForContribution(contributionId, request.content(), memberId));
+        return CommentResponse.from(commentService.createForContribution(contributionId, request.content(), request.mentionTeamMemberIds(), memberId));
     }
 
     // 보고서 파트에 댓글을 달고 저장된 댓글을 돌려줍니다.
     @PostMapping("/report-parts/{partId}/comments")
     public CommentResponse createForReportPart(@AuthenticationPrincipal Long memberId, @PathVariable Long partId,
                                                @Valid @RequestBody CommentCreateRequest request) {
-        return CommentResponse.from(commentService.createForReportPart(partId, request.content(), memberId));
+        return CommentResponse.from(commentService.createForReportPart(partId, request.content(), request.mentionTeamMemberIds(), memberId));
     }
 
     // 산출물의 댓글을 먼저 쓴 것부터 돌려줍니다.

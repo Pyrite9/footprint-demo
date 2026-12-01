@@ -345,6 +345,139 @@ class CommentRuleTests {
                 .executeUpdate());
     }
 
+    // 댓글에서 조원을 부르면 응답의 mentions에 그 조원이 담기고, 불린 조원이 알림을 한 줄 받습니다(X-14-3).
+    // 알림 문장은 기록의 종류마다 다르고 댓글의 글은 담지 않습니다. 알림은 최근 것부터 나옵니다.
+    @Test
+    void mentionNotifiesMemberOnAllThreeKinds() throws Exception {
+        String student02 = api.login("student02@example.com");
+        TeamMember student03 = members.get(2);
+        String body = "{ \"content\": \"확인 부탁드립니다\", \"mentionTeamMemberIds\": [" + student03.getId() + "] }";
+
+        for (String path : List.of(
+                deliverableCommentsPath(seedDeliverableId()),
+                "/contributions/" + createContribution() + "/comments",
+                "/report-parts/" + createPart() + "/comments")) {
+            api.post(path, student02, body)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.mentions", hasSize(1)))
+                    .andExpect(jsonPath("$.mentions[0].memberId").value(student03.getMember().getId()))
+                    .andExpect(jsonPath("$.mentions[0].name").value("박도윤"));
+        }
+
+        api.get("/notifications", api.login("student03@example.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type == 'COMMENT_MENTIONED')].message", contains(
+                        "[발자국 데모 과제 1조] 이서연 님이 보고서 \"중간 보고서\"의 파트 \"3. 구현\"의 댓글에서 불렀습니다.",
+                        "[발자국 데모 과제 1조] 이서연 님이 기여 항목 \"회의 진행\"의 댓글에서 불렀습니다.",
+                        "[발자국 데모 과제 1조] 이서연 님이 산출물 \"기획서.txt\"의 댓글에서 불렀습니다.")))
+                .andExpect(jsonPath("$[?(@.type == 'COMMENT_MENTIONED')].teamId", contains(
+                        teamId.intValue(), teamId.intValue(), teamId.intValue())));
+    }
+
+    // 여럿을 부르면 요청에 넣은 순서대로 mentions에 담기고, 불린 조원마다 한 줄씩 받습니다. 쓴 조원과 불리지 않은 조원은 받지 않습니다.
+    // 목록에서도 같은 순서입니다.
+    @Test
+    void mentionsKeepRequestOrderAndNotifyEachOnce() throws Exception {
+        String path = deliverableCommentsPath(seedDeliverableId());
+        String student02 = api.login("student02@example.com");
+        String body = "{ \"content\": \"같이 봐 주세요\", \"mentionTeamMemberIds\": ["
+                + members.get(4).getId() + ", " + members.get(0).getId() + ", " + members.get(2).getId() + "] }";
+
+        api.post(path, student02, body)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mentions[*].memberId", contains(memberIdOf(4), memberIdOf(0), memberIdOf(2))))
+                .andExpect(jsonPath("$.mentions[*].name", contains("정하준", "김민준", "박도윤")));
+        api.get(path, student02)
+                .andExpect(jsonPath("$[0].mentions[*].name", contains("정하준", "김민준", "박도윤")));
+
+        for (String email : List.of("student05@example.com", "student01@example.com", "student03@example.com")) {
+            api.get("/notifications", api.login(email))
+                    .andExpect(jsonPath("$[?(@.type == 'COMMENT_MENTIONED')]", hasSize(1)));
+        }
+        for (String email : List.of("student02@example.com", "student04@example.com", "professor@example.com")) {
+            api.get("/notifications", api.login(email))
+                    .andExpect(jsonPath("$[?(@.type == 'COMMENT_MENTIONED')]", hasSize(0)));
+        }
+    }
+
+    // 칸이 없거나, null이거나, 빈 배열이면 아무도 부르지 않습니다. mentions는 빈 배열이고 알림은 없습니다.
+    @Test
+    void noMentionMeansEmptyMentionsAndNoNotification() throws Exception {
+        String path = deliverableCommentsPath(seedDeliverableId());
+        String student02 = api.login("student02@example.com");
+
+        for (String body : List.of(
+                commentBody("부르지 않음"),
+                "{ \"content\": \"부르지 않음\", \"mentionTeamMemberIds\": null }",
+                "{ \"content\": \"부르지 않음\", \"mentionTeamMemberIds\": [] }")) {
+            api.post(path, student02, body)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.mentions").isArray())
+                    .andExpect(jsonPath("$.mentions", hasSize(0)));
+        }
+        api.get(path, student02).andExpect(jsonPath("$[*].mentions[*]", hasSize(0)));
+
+        for (int i = 1; i <= 5; i++) {
+            api.get("/notifications", api.login("student0" + i + "@example.com"))
+                    .andExpect(jsonPath("$[?(@.type == 'COMMENT_MENTIONED')]", hasSize(0)));
+        }
+    }
+
+    // 같은 조원을 두 번, 다른 조의 조원, 없는 번호, 자기 자신을 부르면 400이고 댓글도 알림도 저장되지 않습니다.
+    // 다른 과제에서 같은 학생의 조 참여 번호(평가 단계 과제의 student03)도 이 조의 조원이 아니라서 400입니다.
+    // 검사 순서는 두 번 → 이 조의 조원 → 자기 자신입니다. 배열 안의 null은 형식 오류로 칸 이름을 붙입니다(X-7).
+    @Test
+    void wrongMentionsAreRejectedAndNothingIsSaved() throws Exception {
+        String path = deliverableCommentsPath(seedDeliverableId());
+        String student02 = api.login("student02@example.com");
+        Long self = members.get(1).getId();
+        Long student03 = members.get(2).getId();
+        Team otherTeam = teamRepository.findByInviteCode("demo-team-2").orElseThrow();
+        Long otherTeamMember = teamMemberRepository.findByTeamIdOrderByIdAsc(otherTeam.getId()).get(1).getId();
+        Team evaluationTeam = teamRepository.findByInviteCode("demo-evaluation-1").orElseThrow();
+        Long sameStudentOtherAssignment = teamMemberRepository.findByTeamIdOrderByIdAsc(evaluationTeam.getId()).get(2).getId();
+
+        expectBadRequest(api.post(path, student02, mentionBody(student03 + ", " + student03)), "같은 조원을 두 번 부를 수 없습니다");
+        expectBadRequest(api.post(path, student02, mentionBody(String.valueOf(otherTeamMember))), "이 조의 조원만 부를 수 있습니다");
+        expectBadRequest(api.post(path, student02, mentionBody(String.valueOf(sameStudentOtherAssignment))), "이 조의 조원만 부를 수 있습니다");
+        expectBadRequest(api.post(path, student02, mentionBody("999999")), "이 조의 조원만 부를 수 있습니다");
+        expectBadRequest(api.post(path, student02, mentionBody(String.valueOf(self))), "자기 자신은 부를 수 없습니다");
+        // 순서 확인: 자신이 두 번이면 "두 번"이 먼저, 자신과 없는 번호면 "이 조의 조원"이 먼저입니다.
+        expectBadRequest(api.post(path, student02, mentionBody(self + ", " + self)), "같은 조원을 두 번 부를 수 없습니다");
+        expectBadRequest(api.post(path, student02, mentionBody(self + ", 999999")), "이 조의 조원만 부를 수 있습니다");
+        // 앞의 조원이 맞아도 뒤에 틀린 번호가 있으면 아무것도 저장하지 않습니다.
+        expectBadRequest(api.post(path, student02, mentionBody(student03 + ", " + self)), "자기 자신은 부를 수 없습니다");
+        expectBadRequest(api.post(path, student02, mentionBody("null")),
+                "입력값이 올바르지 않습니다. mentionTeamMemberIds[0]: 값이 없습니다");
+        expectBadRequest(api.post(path, student02, mentionBody("\"abc\"")),
+                "요청 body의 형식이 올바르지 않습니다. mentionTeamMemberIds[0]: 정수여야 합니다");
+
+        api.get(path, student02).andExpect(jsonPath("$", hasSize(0)));
+        api.get("/notifications", api.login("student03@example.com"))
+                .andExpect(jsonPath("$[?(@.type == 'COMMENT_MENTIONED')]", hasSize(0)));
+    }
+
+    // 목록에서 댓글마다 그 댓글에서 부른 조원만 담깁니다. 부르지 않은 댓글은 빈 배열입니다.
+    @Test
+    void threadShowsEachCommentsOwnMentions() throws Exception {
+        String path = "/contributions/" + createContribution() + "/comments";
+        String student02 = api.login("student02@example.com");
+        String student03 = api.login("student03@example.com");
+
+        api.post(path, student02, "{ \"content\": \"첫 댓글\", \"mentionTeamMemberIds\": [" + members.get(2).getId() + "] }")
+                .andExpect(status().isOk());
+        api.post(path, student03, commentBody("둘째 댓글")).andExpect(status().isOk());
+        api.post(path, student03, "{ \"content\": \"셋째 댓글\", \"mentionTeamMemberIds\": ["
+                + members.get(3).getId() + ", " + members.get(0).getId() + "] }").andExpect(status().isOk());
+
+        api.get(path, api.login("professor@example.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].mentions[*].name", contains("박도윤")))
+                .andExpect(jsonPath("$[1].mentions", hasSize(0)))
+                .andExpect(jsonPath("$[2].mentions[*].name", contains("최서윤", "김민준")))
+                .andExpect(jsonPath("$[2].mentions[*].memberId", contains(memberIdOf(3), memberIdOf(0))));
+    }
+
     // 400 INVALID_INPUT이고 메시지가 같은지 확인합니다.
     private void expectBadRequest(ResultActions result, String message) throws Exception {
         TestApi.expectError(result, 400, "INVALID_INPUT");
@@ -387,6 +520,16 @@ class CommentRuleTests {
     // 댓글 등록 요청 body를 만듭니다. 따옴표와 줄바꿈이 없는 글에만 씁니다.
     private String commentBody(String content) {
         return "{ \"content\": \"" + content + "\" }";
+    }
+
+    // 부를 조원 칸을 담은 댓글 등록 요청 body를 만듭니다. ids는 배열 안에 그대로 들어갈 글자입니다(예: "12, 13").
+    private String mentionBody(String ids) {
+        return "{ \"content\": \"불러 봅니다\", \"mentionTeamMemberIds\": [" + ids + "] }";
+    }
+
+    // 1조 members의 index번째 조원의 회원 번호입니다. JSON의 숫자는 Integer로 읽혀서 contains 비교에 맞게 int로 바꿉니다.
+    private int memberIdOf(int index) {
+        return members.get(index).getMember().getId().intValue();
     }
 
     // 등록 요청이 성공했는지 보고 새 댓글의 번호를 돌려줍니다.
