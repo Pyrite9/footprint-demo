@@ -3346,3 +3346,26 @@ Claude Code가 단위 업무 하나를 끝낼 때마다 오늘 날짜 아래에 
   - OAuth Client ID가 관리자 개인의 Google Cloud 프로젝트에 있다고 적음(확인하지 않음)
   - branch 보호에 권하는 설정 세 가지(직접 push 막기, CI 두 검사 필수, 강제 push·삭제 막기)
   - `docs/laptop-setup.md`는 관리자의 노트북용 지시서라 고치지 않고 인수인계 문서에서 설명만 함
+
+## 2026.12.02 X-15 CD — release workflow 파일만 만듦
+
+- 무엇: `main`에 merge 될 때 실행 묶음을 만들어 GitHub Release에 붙이는 workflow를 만듦. push 하지 않아서 GitHub에서 돌려 보지 않음(2026.12.02 관리자 결정 "파일까지만 만들어"). 코드, API, 스키마는 바뀌지 않음
+- 결정:
+  - 묶음을 만드는 방법. 선택지: workflow 안에 docker build·save를 bash로 다시 씀(만드는 방법이 두 벌이 됨), 기존 `make-bundle.ps1`을 Ubuntu runner의 `pwsh`로 실행(고름. `TODO.md` 추천안과 같음). Windows runner는 Linux 이미지를 빌드하지 못해서 쓰지 않음
+  - 그래서 `make-bundle.ps1`의 경로 6곳에서 구분자를 `\`에서 `/`로 고침. Linux는 `\`를 구분자로 읽지 못함. Windows의 `Join-Path`는 `/`를 `\`로 바꿔 줘서 결과가 같음
+  - 이미지를 GHCR에 올리지 않음. 묶음에 이미지 tar가 들어 있어서 받는 사람에게 필요 없고, 권한(`packages: write`)과 공개 package 관리가 더해짐. 관리자 결정은 "GitHub Release까지만"임
+  - 버전은 `날짜-실행 번호`(한국 시간). 선택지: 날짜만(하루에 두 번 merge 하면 tag가 겹쳐 실패), commit 해시(읽기 어려움), 날짜-실행 번호(고름)
+  - Release workflow에서 테스트를 다시 돌리지 않음. `main`은 PR로만 들어오고 PR에서 CI가 돎. branch 보호가 꺼져 있으면 깨진 코드로도 Release가 만들어진다는 것을 문서에 적음
+  - Release에는 zip 하나와 그 SHA-256 파일을 붙임. 폴더는 붙일 수 없음. Windows에서 바로 풀리게 tar.gz가 아니라 zip
+  - `-NoCache`로 만듦(runner에는 cache가 없어서 차이가 없지만 제출용 만들기와 같은 명령으로 둠)
+- 만든·고친 파일: `.github/workflows/release.yml`(새로 만듦), `infra/bundle/make-bundle.ps1`(경로 구분자), `docs/bundle.md`("GitHub Release로 만들기"), `TODO.md`, `README.md`
+- 확인:
+  - 고친 `make-bundle.ps1`이 Windows PowerShell 5.1과 PowerShell 7에서 문법 오류 없이 읽히고, `/`로 적은 경로가 이전과 같은 Windows 경로가 되는지
+- 확인하지 않은 것:
+  - `release.yml`의 YAML 문법을 도구로 검사하지 않음(이 컴퓨터에 YAML parser가 없음). 눈으로만 읽음
+  - workflow를 GitHub에서 한 번도 돌리지 않음. Linux의 `pwsh`에서 `make-bundle.ps1`이 끝까지 도는지, runner의 Docker에서 `docker save --platform`이 되는지, zip 크기, Release 만들기, zip을 풀어 start가 되는지 모두 모름
+  - 고친 `make-bundle.ps1`을 Windows에서 끝까지 돌리지 않음. 지금 `infra/bundle/out/footprint-demo`에 관리자가 켜 본 흔적(`.env`, `certs`)이 있고, 스크립트가 그 폴더를 지우고 새로 만들어서 돌리지 않음
+- 관리자가 읽을 때 볼 곳:
+  - `release.yml`의 `permissions: contents: write`(Release와 tag를 만드는 권한), `concurrency`(한 번에 하나씩), `$GITHUB_ENV`(단계 사이에 값을 넘기는 법)
+  - 다음에 묶음을 직접 만들 때 `infra/bundle/out/footprint-demo/.env`가 지워짐. 그 묶음을 켜 둔 적이 있으면 volume의 PostgreSQL 비밀번호와 어긋나므로 먼저 reset 하거나 `.env`를 따로 둘 것(`docs/bundle.md`)
+- 내가 채운 가정: 버전 모양, zip 이름 `footprint-demo-<버전>.zip`, Release 제목 "발자국 실행 묶음 <버전>", 본문은 GitHub가 PR 목록으로 채움(`--generate-notes`), `workflow_dispatch`로 손으로도 실행
