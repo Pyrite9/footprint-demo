@@ -1,0 +1,36 @@
+# Dependabot이 의존성의 새 판을 찾아 PR을 열어 줍니다(X-16). 사람이 바뀌어도 낡은 의존성이 쌓이지 않게 하려는 것입니다.
+# PR은 dev로 엽니다. main과 dev에는 직접 commit 하지 않고 PR로만 넣기 때문입니다(README.md "팀과 기여").
+# 큰 판(major) 올림은 제안받지 않습니다. 스택이 고정이라서입니다(CLAUDE.md "고정 스택과 구조"). 예: Spring Boot 4.x, json-server 1.x.
+# 처리하는 법은 docs/handover.md "의존성 올리기"에 있습니다.
+version: 2
+updates:
+  # 백엔드(Gradle)
+  - package-ecosystem: gradle
+    directory: /backend
+    target-branch: dev
+    schedule:
+      interval: weekly
+    # 한 번에 열어 두는 PR 수의 상한입니다. 읽을 수 있는 양만 받습니다.
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # 화면(npm)
+  - package-ecosystem: npm
+    directory: /frontend
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # CI에서 쓰는 GitHub Actions(.github/workflows)
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

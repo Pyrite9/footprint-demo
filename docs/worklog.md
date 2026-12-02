@@ -3325,3 +3325,24 @@ Claude Code가 단위 업무 하나를 끝낼 때마다 오늘 날짜 아래에 
   - 모델 이름 `footprint-gemma`, 문맥 길이 32768(20000자가 들어가고 16GB에 올라가는 값)
   - 따옴표 안의 글도 고침(직접 호출에서 "경험한적 있다"를 "경험한 적이 있다"로 고침). 인용문을 그대로 두라는 규칙은 지시문에 넣지 않음
   - 발표장 컴퓨터에 Ollama와 모델이 없으면 AI 기능을 꺼 둠(묶음에 모델을 넣지 않음)
+
+## 2026.12.02 X-16 사람이 바뀌어도 유지보수 (저장소 안의 것)
+
+- 무엇: 만든 사람이 없어도 다음 사람이 켜고 고치고 넘길 수 있게 하는 문서와 저장소 설정 파일을 더함. 코드, API, 스키마는 바뀌지 않음
+- 순서: 34 X-15(CD)는 push 없이 검증할 수 없어서 관리자가 35 X-16을 먼저 하기로 함(2026.12.02 관리자 결정)
+- 결정:
+  - X-16의 다섯 가지 중 저장소 안에서 되는 것만 함: 인수인계 문서, Dependabot, CODEOWNERS, 비공개 저장소 참조 정리. 소유를 조직으로 옮기기, branch 보호, 조원이 해 보는 확인은 GitHub와 Google Cloud에서 사람이 하는 일이라 `docs/handover.md`에 순서만 적고 `TODO.md` "관리자가 할 일"에 남김
+  - 비공개 `../footprint-study` 참조. 선택지: 참조 줄을 모두 지움(`CLAUDE.md` 기준 문서 5, 6번이 사라져 관리자의 작업 방식이 바뀜), 필요한 내용을 이 저장소로 옮김(비공개 저장소의 글을 public 저장소에 올릴지는 관리자가 정할 일임), 그대로 두고 어디서 가리키는지와 없을 때 어떻게 되는지를 표로 적음(고름). 이 저장소는 이미 그 폴더 없이 빌드되고 켜짐
+  - Dependabot의 PR 대상은 `dev`(branch 흐름과 같음). 주마다, 생태계마다 5개까지. 큰 판(major) 올림은 모두 제안받지 않음(스택 고정). 선택지: Spring Boot와 json-server만 막기(목록을 계속 손봐야 함), major 전체 막기(고름. 규칙 하나라 읽기 쉬움)
+  - Docker 이미지(`Dockerfile`, compose)는 Dependabot 대상에 넣지 않음. PostgreSQL 17, MinIO 판이 고정이고 PR이 많아짐
+  - CODEOWNERS는 `* @Pyrite9` 한 줄. 조원의 GitHub 계정을 몰라서 한 명만 적음. 한 명뿐이라 "Code Owners의 review 필수"는 켜지 말라고 문서에 적음
+- 만든·고친 파일: `docs/handover.md`, `.github/dependabot.yml`, `.github/CODEOWNERS`(새로 만듦), `TODO.md`, `README.md`(문서 표), `CLAUDE.md`(docs 폴더 설명)
+- 확인: `docs/handover.md`가 가리키는 절 이름(`backend/README.md`의 "시작 계정"·"구글 로그인"·"운영 설정으로 켜기", `README.md`의 "사용 흐름"·"팀과 기여", `docs/getting-started.md`의 "한 번에 실행")이 실제로 있는지 봄
+- 확인하지 않은 것: Dependabot과 CODEOWNERS는 GitHub에 올라가야 동작함. push 하지 않아서 동작을 보지 못함. `dependabot.yml`의 문법도 GitHub가 읽기 전에는 검증되지 않음
+- 관리자가 읽을 때 볼 곳:
+  - `docs/handover.md` "한 사람에게 묶여 있는 것" 표. 사실과 다른 줄이 있으면 고칠 것(특히 Google Cloud 프로젝트가 누구 것인지)
+  - `dependabot.yml`이 `dev`에 들어가면 Dependabot이 스스로 PR을 열기 시작함
+- 내가 채운 가정:
+  - OAuth Client ID가 관리자 개인의 Google Cloud 프로젝트에 있다고 적음(확인하지 않음)
+  - branch 보호에 권하는 설정 세 가지(직접 push 막기, CI 두 검사 필수, 강제 push·삭제 막기)
+  - `docs/laptop-setup.md`는 관리자의 노트북용 지시서라 고치지 않고 인수인계 문서에서 설명만 함
