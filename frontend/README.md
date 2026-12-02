@@ -79,4 +79,5 @@ http://localhost:5173 을 열면 로그인 화면이 나옴. 아래 "시작 계�
 - 근거 패널은 따로 저장하지 않음. `deliverables`, `contributions`, `confirmations`, `reportParts`, `reportPartVersions`에서 그 조원의 기록을 모아 돌려줌
 - 기록 열람도 따로 저장하지 않음. 조의 기록을 모아 한 줄씩 펼쳐 돌려줌. 시작 데이터의 시각은 실제 백엔드와 달라서 시작 줄의 순서는 다를 수 있음
 - 평가 결과는 `evaluations`를 읽어 입력된 그대로 돌려줌. CSV도 실제 백엔드와 같은 글자로 만듦
+- AI 문체·맞춤법 정리는 가짜 API에서 늘 켜져 있음(`/ai/status`가 `mock-llm`을 돌려줌). LLM을 부르지 않고 줄 끝 공백, 두 칸 이상 이어진 공백, 앞뒤 공백만 고쳐 돌려줌. `db.json`에 아무것도 쓰지 않음
 - 가짜 API의 다운로드 header는 실제와 모양이 조금 다름(`res.attachment`가 만듦). 한글 이름은 둘 다 `filename*=UTF-8''...`로 옴. 화면은 이 header를 읽지 않고 목록의 `fileName`을 씀

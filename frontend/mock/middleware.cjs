@@ -1212,6 +1212,39 @@ function handleGetReportPartVersions(req, res, loginMember, partId) {
   return res.json(versions.map(toReportPartVersionResponse))
 }
 
+// GET /ai/status: AI 기능이 켜져 있는지 돌려줍니다. 실제 AiStatusResponse와 같은 모양입니다.
+// 가짜 API는 LLM 서버가 없어도 화면을 확인할 수 있게 항상 켜져 있다고 답합니다.
+function handleGetAiStatus(req, res) {
+  return res.json({ enabled: true, model: 'mock-llm' })
+}
+
+// POST /report-parts/{partId}/polish: 그 조의 조원이 파트의 최신 판을 AI로 다듬은 글을 받습니다. 아무것도 저장하지 않습니다.
+// 검사 순서는 실제와 같습니다(파트 → 조원 → 취소 → 글). 가짜 API는 늘 켜져 있어서 "꺼짐" 검사는 없습니다.
+function handlePolishReportPart(req, res, loginMember, partId) {
+  const db = req.app.db
+  const part = findReportPartOrSendError(db, res, partId)
+  if (!part) return
+  const report = db.get('reports').find({ id: part.reportId }).value()
+  const team = db.get('teams').find({ id: report.teamId }).value()
+  // 교수도 403입니다. 다듬기는 글을 쓰는 조원을 돕는 기능입니다.
+  if (!checkTeamMember(db, res, team, loginMember)) return
+  if (part.canceledAt !== null) {
+    return sendError(res, 400, 'INVALID_INPUT', '취소된 파트는 다듬을 수 없습니다')
+  }
+  const latest = db.get('reportPartVersions').filter({ partId }).maxBy('versionNo').value()
+  if (!latest) {
+    return sendError(res, 400, 'INVALID_INPUT', '아직 쓴 글이 없습니다')
+  }
+
+  // 가짜 API는 LLM을 부르지 않고 공백만 고칩니다. 줄 끝 공백을 지우고, 두 칸 이상 이어진 공백을 한 칸으로 줄이고, 앞뒤 공백을 지웁니다.
+  // db에는 아무것도 쓰지 않습니다(write 없음).
+  const content = latest.content
+    .replace(/[ \t]+$/gm, '')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+  return res.json({ partId, versionNo: latest.versionNo, content })
+}
+
 // 완료확인 한 건의 모양입니다. 실제 ConfirmationResponse와 같습니다.
 function toConfirmationResponse(db, confirmation) {
   const { id, deliverableId, contributionId, confirmerId, confirmedAt, canceledAt } = confirmation
@@ -2124,6 +2157,9 @@ function handleRequest(req, res, next) {
   if (req.method === 'GET' && req.path === '/notifications') {
     return handleGetNotifications(req, res, loginMember)
   }
+  if (req.method === 'GET' && req.path === '/ai/status') {
+    return handleGetAiStatus(req, res)
+  }
 
   const readNotificationIdText = matchId(/^\/notifications\/([^/]+)\/read$/, req.path)
   if (req.method === 'POST' && readNotificationIdText !== null) {
@@ -2284,6 +2320,13 @@ function handleRequest(req, res, next) {
     if (partId === null) return
     if (req.method === 'POST') return handleCreateReportPartVersion(req, res, loginMember, partId)
     return handleGetReportPartVersions(req, res, loginMember, partId)
+  }
+
+  const reportPartPolishIdText = matchId(/^\/report-parts\/([^/]+)\/polish$/, req.path)
+  if (req.method === 'POST' && reportPartPolishIdText !== null) {
+    const partId = parseIdOrSendError(res, 'partId', reportPartPolishIdText)
+    if (partId === null) return
+    return handlePolishReportPart(req, res, loginMember, partId)
   }
 
   const deliverableConfirmationsIdText = matchId(/^\/deliverables\/([^/]+)\/confirmations$/, req.path)

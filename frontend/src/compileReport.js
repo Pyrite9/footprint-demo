@@ -17,8 +17,18 @@ export function findPartsWithoutContent(parts, versionsByPartId) {
     return parts.filter((part) => part.canceledAt === null && (versionsByPartId[part.id] ?? []).length === 0)
 }
 
-// 보고서 제목으로 내려받을 파일 이름 "<보고서 제목>.md"를 만듭니다.
+// 합본에 들어간 파트(취소되지 않았고 쓴 글이 있는 파트)를 파트 순서대로 돌려줍니다. AI로 다듬을 파트를 고를 때 씁니다.
+export function findPartsWithContent(parts, versionsByPartId) {
+    return parts.filter((part) => part.canceledAt === null && (versionsByPartId[part.id] ?? []).length > 0)
+}
+
+// AI가 다듬은 파트의 글들을 합본과 같은 방식(빈 줄 하나 "\n\n")으로 이어 붙입니다. contents는 파트 순서대로입니다.
+export function joinPolishedContents(contents) {
+    return contents.join('\n\n')
+}
+
+// 보고서 제목으로 내려받을 파일 이름 "<보고서 제목><suffix>.md"를 만듭니다. suffix를 주지 않으면 "<보고서 제목>.md"입니다.
 // Windows 파일 이름에 쓸 수 없는 글자(\ / : * ? " < > |)는 _로 바꿉니다.
-export function toMarkdownFileName(title) {
-    return `${title.replace(/[\\/:*?"<>|]/g, '_')}.md`
+export function toMarkdownFileName(title, suffix = '') {
+    return `${title.replace(/[\\/:*?"<>|]/g, '_')}${suffix}.md`
 }

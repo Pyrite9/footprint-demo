@@ -151,6 +151,15 @@ public class GlobalExceptionHandler {
         return new ApiErrorResponse("NOT_FOUND", "없는 주소입니다");
     }
 
+    // LLM 서버가 답하지 않았을 때 500 SERVER_ERROR로 응답합니다. 사용자의 잘못이 아니라서 다시 시도하라는 문장을 줍니다.
+    // 원인은 WARN 한 줄로만 남깁니다. 다듬을 글과 LLM의 응답은 로그에 찍지 않습니다(LlmUnavailableException의 reason에 들어 있지 않음).
+    @ExceptionHandler(LlmUnavailableException.class)
+    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+    public ApiErrorResponse handleLlmUnavailable(LlmUnavailableException e) {
+        log.warn("AI 서버를 부르지 못했습니다. 원인: {}", e.getReason());
+        return new ApiErrorResponse("SERVER_ERROR", e.getMessage());
+    }
+
     // 위 handler들이 받지 않은 나머지 예외를 받습니다. 이름은 규칙대로면 handle만 남아서 handleException으로 둡니다.
     // 상태 코드가 요청마다 달라서 @ResponseStatus 대신 ResponseEntity로 상태와 body를 함께 돌려줍니다.
     @ExceptionHandler(Exception.class)

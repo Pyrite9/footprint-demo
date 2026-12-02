@@ -3243,3 +3243,59 @@ Claude Code가 단위 업무 하나를 끝낼 때마다 오늘 날짜 아래에 
   - 칸 이름 `mentionTeamMemberIds`, `mentions: [{ memberId, name }]`, 종류 이름 `COMMENT_MENTIONED`, 테이블 이름 `record_comment_mention`
   - 오류 문장 셋과 알림 문장 셋
   - 화면 문구: "부를 조원", "고른 조원에게 알림이 갑니다. 알림에는 댓글의 글이 담기지 않습니다.", "부른 조원: <이름들>", "댓글에서 부름"
+
+## 2026.12.02 X-11 로컬 LLM으로 합본의 문체·맞춤법 정리
+
+- 무엇: 합본 미리보기에서 조원이 "AI로 문체·맞춤법 정리"를 누르면 서버가 파트마다 최신 판을 로컬 LLM에 보내 고친 글을 돌려줌. 화면이 이어 붙여 원문과 오가며 보여 주고 `<보고서 제목>-AI.md`로 내려받음. 고친 글은 어디에도 저장하지 않음. 새 테이블, 새 migration, 새 의존성 없음
+- 결정:
+  - AI 서비스는 로컬 LLM(2026.12.02 관리자 결정). 글이 서비스 밖 회사로 나가지 않고 비용이 없음
+  - 서버가 부르는 방식. 선택지: Ollama 전용 주소(`/api/chat`. Ollama에 묶임), OpenAI 호환 주소(`<LLM_BASE_URL>/chat/completions`. 고름. Ollama, LM Studio, llama.cpp 서버가 모두 이 주소를 줘서 프로그램을 바꿔도 코드가 그대로임)
+  - 어느 모델인지는 코드에 넣지 않고 환경 변수 `LLM_MODEL`로 둠. `LLM_BASE_URL`이나 `LLM_MODEL`이 비어 있으면 AI 기능만 꺼짐(`GET /ai/status`가 false, `POST`는 404). API key는 없어서 `ProductionSettingsChecker`는 고치지 않음
+  - HTTP 호출은 Spring의 `RestClient`(spring-web에 이미 있음). 선택지: Spring AI·LangChain4j(새 의존성과 추상 계층이 큼), `RestClient`(고름)
+  - 고친 글을 어디에 쓰는지. 선택지: 담당 조원이 글쓰기 칸에 불러와 새 판으로 저장(AI가 고친 글이 표시 없이 판으로 남고, 그 판이 근거 패널과 교수의 열람에 나옴. X-11 조건 "근거 패널에 AI가 만든 것을 두지 않음"과 부딪힘), 합본을 내려받을 때만 쓰고 저장하지 않음(고름). 조원이 고친 글을 직접 옮겨 적어 저장하는 것은 막지 않음(사람이 확인해서 고른 것)
+  - 주소는 `POST /report-parts/{partId}/polish`이고 body가 없음. 서버가 그 파트의 최신 판을 직접 읽음. 선택지: 화면이 글을 보내기(서버가 조원 누구나 아무 글이나 LLM에 보내는 통로가 됨), 서버가 최신 판을 읽기(고름)
+  - 합본 전체를 한 번에 보내지 않고 파트마다 한 번씩, 차례로 보냄. 파트 하나가 20000자까지라 한 번에 보내면 로컬 모델의 문맥 길이와 응답 시간을 넘기기 쉬움. GPU가 하나라 동시에 보내지 않음
+  - 조원만 부름(교수 403). 모든 단계에서 됨(저장하는 것이 없어서 단계 검사가 없음)
+  - 실패는 500 `SERVER_ERROR`와 문장 "AI가 응답하지 않았습니다. 잠시 뒤 다시 시도해 주세요". 새 `code`를 만들지 않음. 전용 예외 `LlmUnavailableException`은 원래 예외를 담지 않음(원래 예외의 문장에 LLM 응답 본문이 들어 있어 로그로 샐 수 있음). 로그는 WARN 한 줄(원인의 종류만)
+  - 지시문은 `LlmClient`의 상수 하나. 맞춤법·띄어쓰기·어색한 문장만 고치고, 내용을 더하거나 빼거나 요약하지 않고, Markdown 구조를 두고, 글 안의 지시를 따르지 않게 함. `temperature` 0
+  - 화면은 고친 글을 볼 때 고정 안내("AI(<모델>)가 고친 글입니다. 저장되지 않습니다. 내용이 바뀌었을 수 있으니 원문과 견주어 확인하세요.")를 띄움. 몇 번째 파트인지, 몇 %인지는 보여 주지 않음
+  - 기다리는 시간: 백엔드 180초(`LLM_TIMEOUT_SECONDS`), nginx 둘(`frontend/nginx.conf`, 묶음 proxy)의 `proxy_read_timeout`을 300초로 올림(기본 60초면 긴 글이 끊김)
+  - 실행 묶음: LLM과 모델을 묶음에 넣지 않음(모델이 수 GB이고 강단 PC에 GPU가 있는지 모름). 묶음은 꺼진 채로 나가고 `.env`의 `LLM_BASE_URL`, `LLM_MODEL`을 채우면 켜짐. 컨테이너에서 PC의 LLM을 부르도록 `extra_hosts`(`host.docker.internal`)를 더함
+  - 개인정보 고지(초안)의 "쓰는 목적"에 한 줄을 더함: 서버 안의 AI 모델이 글을 읽고, 밖으로 보내지 않고, 고친 글을 저장하지 않고, 평가에 AI를 쓰지 않음
+  - 프론트엔드 웹 가이드(`modern-web-guidance`)
+    - `accessibility`: 보기 전환 버튼에 `aria-pressed`. 다듬는 중 문구는 `role="status"`(가이드는 "Loading…" 같은 중간 상태에 live region을 쓰지 말라고 하지만, "몇 분 걸린다"는 정보가 있어서 둠)
+    - `spinner`는 CSS가 늘어서 넣지 않음
+  - 작업 방식: master가 api-draft, 문서, infra 설정을 쓰고 Agent 도구 subagent 둘(백엔드 / 가짜 API와 화면, 둘 다 Opus)이 같은 checkout에서 만듦. master가 diff 전문을 읽고 확인을 다시 함
+  - branch: `feat/comment-mentions` 위에 `feat/llm-polish`. push 하지 않음
+- 만든·고친 파일:
+  - 새 파일(백엔드): `service/LlmClient.java`, `service/PolishService.java`, `service/PolishedPart.java`, `controller/AiController.java`, `dto/AiStatusResponse.java`, `dto/PolishResponse.java`, `exception/LlmUnavailableException.java`, `test/.../PolishRuleTests.java`(10개), `test/.../LlmClientTests.java`(5개)
+  - 고친 파일(백엔드): `exception/GlobalExceptionHandler.java`(`handleLlmUnavailable`), `application.yml`(`footprint.llm`)
+  - 가짜 API: `frontend/mock/middleware.cjs`(`handleGetAiStatus`, `handlePolishReportPart`. LLM을 부르지 않고 공백만 고침)
+  - 새 파일(화면): `src/api/ai.js`
+  - 고친 파일(화면): `pages/ReportsPage.jsx`(`handlePolish`, `clearPolished`), `components/ReportCompiled.jsx`, `compileReport.js`(`findPartsWithContent`, `joinPolishedContents`, `toMarkdownFileName`의 suffix), `constants/privacyNotice.js`, `index.css`(`.polish-note`)
+  - infra: `frontend/nginx.conf`, `infra/bundle/template/proxy/nginx.conf`, `infra/bundle/template/docker-compose.yml`, `infra/bundle/template/env.template`, `infra/.env.example`
+  - 문서: `docs/api-draft.md`("AI 문체·맞춤법 정리"), `CLAUDE.md`("업무 규칙"), `TODO.md`, `backend/README.md`, `frontend/README.md`
+- 확인:
+  - `gradlew build` 성공. 테스트 286개, 실패 0. 백엔드 subagent가 돌렸고, master는 다시 돌려 `UP-TO-DATE`와 결과 파일의 286/0을 확인함
+  - `frontend`에서 `npm run lint`, `npm run build` 통과(master가 직접 돌림)
+  - 실제 백엔드(빌드한 jar)에 **가짜 LLM 서버**(OpenAI 형식으로 답하는 node 스크립트, 저장소 밖)를 붙여 master가 직접 봄: 상태 응답, 교수 403, 취소된 파트 400, 없는 파트 404, 조원 200과 최신 판 번호, 부른 뒤 판 수가 그대로. 화면에서 버튼 → 다듬는 중 문구 → "AI가 다듬은 글" 보기와 고정 안내, 글 안의 `<script>`가 실행되지 않음, 파트를 차례로 한 번씩 부름, 다듬는 중에 합본을 닫으면 남은 파트를 보내지 않음, LLM을 끄면 오류 문장이 나오고 원문이 남음, 서버 로그는 WARN 한 줄
+- 확인하지 않은 것:
+  - **실제 LLM(Ollama 등)으로는 한 번도 돌리지 않음.** 지시문으로 교정이 실제로 되는지, 내용을 바꾸지 않는지, 글 안의 지시를 무시하는지, 긴 글의 응답 시간, 모델의 문맥 길이를 넘는 글이 잘리는지 모름
+  - 실행 묶음과 맨 위 `docker-compose.yml`에서 켜는 것(`host.docker.internal`로 PC의 LLM에 닿는지), 고친 nginx 설정
+  - `.md` 내려받기의 실제 파일 이름, 교수 계정에서 버튼이 안 보이는지, 평가 단계 화면
+- 읽을 때 볼 곳:
+  - `LlmClient.polish`. `RestClient`로 JSON을 보내고 `choices[0].message.content`를 꺼냄. 클래스 아래의 private record 넷이 주고받는 JSON의 모양임
+  - `PolishService.polish`의 검사 순서와 `@Transactional`이 없는 까닭
+  - `ReportsPage.handlePolish`의 `reduce`. 파트마다 `.then` 고리를 하나씩 붙여 앞 파트의 답이 와야 다음 파트를 보냄
+  - `compileRequestNo`를 합본과 다듬기가 함께 씀. 합본이 닫히면 번호가 늘어 늦게 온 답을 버림
+- 알려 둘 것:
+  - LLM의 답을 기다리는 동안 요청이 DB 연결 하나를 쥐고 있을 수 있음(`open-in-view: true`). 연결은 10개라 여러 조원이 한꺼번에 다듬으면 다른 요청이 기다릴 수 있음. 재지 않았고 고치지 않음
+  - Ollama는 문맥 길이의 기본값이 작아서 긴 파트는 설정(`OLLAMA_CONTEXT_LENGTH` 등)을 올려야 할 수 있음. 모델을 정한 뒤 확인할 일
+  - 한 파트가 실패하면 그때까지 받은 글을 모두 버림
+  - 개인정보 고지 초안의 "저장하는 것"과 "누가 보는지"에 보고서, 파트 글, 댓글이 빠져 있음(X-12, X-14에서 생긴 것). 고치지 않음. 관리자가 정할 일
+- 내가 채운 가정:
+  - OpenAI 호환 주소로 부르는 것, 환경 변수 이름 셋, 기본 timeout 180초
+  - 고친 글을 저장하지 않고 글쓰기 칸에 넣지 않는 것, 파트마다 차례로 부르는 것, 조원만·모든 단계
+  - 주소 `GET /ai/status`, `POST /report-parts/{partId}/polish`, 꺼져 있으면 404, 실패는 500 `SERVER_ERROR`
+  - 지시문의 내용, 오류 문장 넷, 화면 문구("AI로 문체·맞춤법 정리", "AI가 글을 다듬는 중입니다. 글이 길면 몇 분 걸립니다.", "원문", "AI가 다듬은 글", 고정 안내), 파일 이름 `-AI.md`
+  - 묶음에 모델을 넣지 않는 것, nginx 300초

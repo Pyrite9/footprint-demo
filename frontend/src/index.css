@@ -1017,6 +1017,17 @@ code {
   list-style: disc;
 }
 
+/* 합본에서 AI가 다듬은 글을 볼 때 함께 띄우는 고정 안내입니다. 원문이 아니라는 것이 눈에 띄게 경고 색을 씁니다. */
+.polish-note {
+  margin: 10px 0;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-weight: 550;
+}
+
 /* react-markdown이 그린 합본 글입니다. 제목, 문단, 목록, 인용, 코드에 최소한의 여백만 줍니다.
    > *: 바로 아래 요소끼리 위아래 간격을 둡니다. 첫 요소 위에는 두지 않습니다. */
 .markdown {

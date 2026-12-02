@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
+import { getAiStatus, polishReportPart } from '../api/ai'
 import { getMe } from '../api/auth'
 import { createReportPartComment, getReportPartComments } from '../api/comments'
 import { cancelReportPart, createReport, createReportPart, createReportPartVersion, getReportPartVersions, getReportParts, getReports, updateReportPartOrder } from '../api/reports'
 import { getTeam, getTeamMembers } from '../api/teams'
-import { compileReport, findPartsWithoutContent, toMarkdownFileName } from '../compileReport'
+import { compileReport, findPartsWithContent, findPartsWithoutContent, joinPolishedContents, toMarkdownFileName } from '../compileReport'
 import CommentThread from '../components/CommentThread'
 import ConfirmBox from '../components/ConfirmBox'
 import DetailPanel from '../components/DetailPanel'
@@ -26,6 +27,7 @@ import { saveBlob } from '../saveBlob'
 // 기록 단계에서 보고서 만들기와 파트 등록·취소는 조장이 합니다(서버가 확인합니다).
 // 파트를 열면 그 파트의 판을 불러옵니다. 글은 기록 단계에서 담당 조원이 쓰고, 저장할 때마다 새 판이 됩니다.
 // 조장은 기록 단계에서 파트 순서를 바꿉니다. 합본은 조원과 교수가 모든 단계에서 보고 .md로 내려받습니다.
+// AI 기능이 켜져 있으면 조원은 합본을 AI로 다듬어 원문과 견주어 봅니다. 다듬은 글은 저장하지 않고 파트 글쓰기 칸에도 넣지 않습니다.
 function ReportsPage() {
     const { teamId } = useParams()
     const [me, setMe] = useState(null)
@@ -79,6 +81,14 @@ function ReportsPage() {
     const [lastCommentId, setLastCommentId] = useState(null)
     // 댓글에서 부를 조원의 조 참여 번호입니다. 고른 순서대로 둡니다.
     const [commentMentionIds, setCommentMentionIds] = useState([])
+    // AI 기능의 상태 { enabled, model }입니다. null은 아직 모르거나 불러오지 못한 상태이고, 꺼진 것으로 봅니다.
+    const [aiStatus, setAiStatus] = useState(null)
+    // AI가 다듬은 합본 글입니다. null은 아직 다듬지 않은 상태입니다. 화면에만 두고 어디에도 저장하거나 보내지 않습니다.
+    const [polishedText, setPolishedText] = useState(null)
+    const [polishing, setPolishing] = useState(false)
+    const [polishError, setPolishError] = useState(null)
+    // 합본 미리보기에서 보고 있는 쪽입니다. 'original'은 원문, 'ai'는 AI가 다듬은 글입니다.
+    const [compiledView, setCompiledView] = useState('original')
 
     useEffect(() => {
         Promise.all([getMe(), getTeam(teamId), getTeamMembers(teamId), getReports(teamId)])
@@ -91,6 +101,14 @@ function ReportsPage() {
             .catch((err) => setError(err.message))
             .finally(() => setLoading(false))
     }, [teamId])
+
+    // AI 기능이 켜져 있는지 따로 불러옵니다. 위의 Promise.all에 넣으면 이 요청 하나가 실패해도 화면 전체가 오류가 되므로 나눕니다.
+    // 실패하면 꺼진 것으로 보고(null) 버튼만 숨깁니다.
+    useEffect(() => {
+        getAiStatus()
+            .then((data) => setAiStatus(data))
+            .catch(() => setAiStatus(null))
+    }, [])
 
     // 보고서를 고르면 그 보고서의 파트를 불러옵니다.
     useEffect(() => {
@@ -283,6 +301,8 @@ function ReportsPage() {
         const requestNo = compileRequestNo.current
         setCompileError(null)
         setCompiling(true)
+        // 합본을 새로 만들면 이전 합본으로 다듬은 글은 낡으므로 지웁니다.
+        clearPolished()
         // 불러오는 동안 빈 합본을 보여 줘서, 낡은 합본이 남아 보이지 않게 합니다.
         setCompiledVersions({})
         const activeParts = parts.filter((part) => part.canceledAt === null)
@@ -303,19 +323,72 @@ function ReportsPage() {
             })
     }
 
-    // 합본을 닫습니다. 파트나 글이 바뀌어 합본이 낡았을 때도 부릅니다. 불러오던 합본 요청의 결과는 버립니다.
+    // 합본을 닫습니다. 파트나 글이 바뀌어 합본이 낡았을 때도 부릅니다. 불러오던 합본 요청과 다듬던 요청의 결과는 버립니다.
     function closeCompiled() {
         compileRequestNo.current += 1
         setCompiling(false)
         setCompiledVersions(null)
         setCompileError(null)
+        clearPolished()
     }
 
-    // 합본 글을 "<보고서 제목>.md" 파일로 저장합니다.
+    // AI가 다듬은 글과 그 상태를 비우고 원문 보기로 돌아갑니다. 진행 중인 요청의 결과는 부른 쪽이 compileRequestNo를 늘려 버립니다.
+    function clearPolished() {
+        setPolishedText(null)
+        setPolishing(false)
+        setPolishError(null)
+        setCompiledView('original')
+    }
+
+    // 합본에 들어간 파트를 AI로 다듬어 "AI가 다듬은 글"을 만듭니다. 다듬은 글은 화면에만 두고 저장하지 않습니다.
+    // LLM은 서버 컴퓨터의 GPU 하나로 돌아서, 파트를 동시에 보내지 않고 한 번에 하나씩 차례로 보냅니다.
+    function handlePolish() {
+        // 합본 요청과 같은 차례 번호를 씁니다. 다듬는 중에 합본을 닫거나 다시 만들거나 보고서를 바꾸면 번호가 늘어 늦게 온 결과를 버립니다.
+        const requestNo = compileRequestNo.current
+        const targetParts = findPartsWithContent(parts, compiledVersions)
+        // 받은 글을 파트 순서대로 모읍니다. 화면에 그리지 않는 중간 값이라 state가 아니라 이 함수 안의 배열에 둡니다.
+        const polishedContents = []
+        setPolishError(null)
+        setPolishedText(null)
+        setCompiledView('original')
+        setPolishing(true)
+        // reduce로 Promise 사슬을 잇습니다. 시작은 이미 끝난 Promise(Promise.resolve())이고,
+        // 파트마다 "앞 사슬이 끝나면(.then) 이 파트를 보낸다"를 한 고리씩 붙입니다.
+        // 그래서 1번 파트의 응답이 와야 2번 파트를 보냅니다. Promise.all처럼 한꺼번에 보내지 않습니다.
+        // 어느 고리에서든 실패하면 뒤 고리는 건너뛰고 맨 아래 .catch로 갑니다.
+        targetParts
+            .reduce(
+                (chain, part) =>
+                    chain
+                        .then(() => {
+                            // 그사이 합본을 닫거나 다시 만들었으면 남은 파트는 보내지 않습니다(GPU를 헛되이 쓰지 않게).
+                            if (requestNo !== compileRequestNo.current) return null
+                            return polishReportPart(part.id)
+                        })
+                        .then((polished) => {
+                            if (polished !== null) polishedContents.push(polished.content)
+                        }),
+                Promise.resolve(),
+            )
+            .then(() => {
+                if (requestNo !== compileRequestNo.current) return
+                setPolishedText(joinPolishedContents(polishedContents))
+                setCompiledView('ai')
+            })
+            .catch((err) => {
+                // 실패하면 다듬던 것을 모두 버리고 오류만 보여 줍니다. 원문 합본은 그대로 남습니다.
+                if (requestNo === compileRequestNo.current) setPolishError(err.message)
+            })
+            .finally(() => {
+                if (requestNo === compileRequestNo.current) setPolishing(false)
+            })
+    }
+
+    // 보고 있는 쪽의 글을 .md 파일로 저장합니다. 원문은 "<보고서 제목>.md", AI가 다듬은 글은 "<보고서 제목>-AI.md"입니다.
     function handleDownloadCompiled() {
         // Blob은 브라우저 안에서 만든 파일 내용입니다. charset=utf-8로 한글이 깨지지 않게 합니다.
-        const blob = new Blob([compiledText], { type: 'text/markdown;charset=utf-8' })
-        saveBlob(blob, toMarkdownFileName(selectedReport.title))
+        const blob = new Blob([shownCompiledText], { type: 'text/markdown;charset=utf-8' })
+        saveBlob(blob, toMarkdownFileName(selectedReport.title, viewingPolished ? '-AI' : ''))
     }
 
     if (loading) return <PageLoading />
@@ -340,6 +413,11 @@ function ReportsPage() {
     // 합본 글과 아직 글이 없는 파트입니다. 합본을 열지 않았으면 쓰지 않습니다.
     const compiledText = compiledVersions === null ? '' : compileReport(parts, compiledVersions)
     const partsWithoutContent = compiledVersions === null ? [] : findPartsWithoutContent(parts, compiledVersions)
+    // AI로 다듬기 버튼은 AI 기능이 켜져 있고, 내가 이 조의 조원이고(교수는 안 보임), 다 만든 합본에 글이 있을 때만 보여 줍니다.
+    const canPolish = aiStatus !== null && aiStatus.enabled && isMember && !compiling && !compileError && compiledText !== ''
+    // 다듬은 글이 있고 그쪽을 고른 때만 AI 쪽을 보여 주고 내려받습니다.
+    const viewingPolished = compiledView === 'ai' && polishedText !== null
+    const shownCompiledText = viewingPolished ? polishedText : compiledText
 
     return (
         <>
@@ -380,12 +458,20 @@ function ReportsPage() {
                             />
                             {compiledVersions !== null && (
                                 <ReportCompiled
-                                    text={compiledText}
+                                    text={shownCompiledText}
                                     missingParts={partsWithoutContent}
                                     loading={compiling}
                                     error={compileError}
                                     onDownload={handleDownloadCompiled}
                                     onClose={closeCompiled}
+                                    canPolish={canPolish}
+                                    polishing={polishing}
+                                    polishError={polishError}
+                                    onPolish={handlePolish}
+                                    hasPolished={polishedText !== null}
+                                    viewingPolished={viewingPolished}
+                                    onViewChange={setCompiledView}
+                                    aiModel={aiStatus === null ? null : aiStatus.model}
                                 />
                             )}
                         </>
