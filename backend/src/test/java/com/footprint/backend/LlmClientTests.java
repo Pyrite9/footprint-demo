@@ -58,12 +58,12 @@ class LlmClientTests {
     // 주소나 모델 이름이 비어 있으면 꺼져 있고 모델 이름은 null입니다. 둘 다 있으면 켜져 있습니다.
     @Test
     void enabledOnlyWhenBaseUrlAndModelAreSet() {
-        assertThat(new LlmClient("", "", 180).isEnabled()).isFalse();
-        assertThat(new LlmClient("", "", 180).modelName()).isNull();
-        assertThat(new LlmClient("http://localhost:11434/v1", " ", 180).isEnabled()).isFalse();
-        assertThat(new LlmClient("", "gemma3:12b", 180).isEnabled()).isFalse();
+        assertThat(new LlmClient("", "", 180, "none").isEnabled()).isFalse();
+        assertThat(new LlmClient("", "", 180, "none").modelName()).isNull();
+        assertThat(new LlmClient("http://localhost:11434/v1", " ", 180, "none").isEnabled()).isFalse();
+        assertThat(new LlmClient("", "gemma3:12b", 180, "none").isEnabled()).isFalse();
 
-        LlmClient enabled = new LlmClient("http://localhost:11434/v1", "gemma3:12b", 180);
+        LlmClient enabled = new LlmClient("http://localhost:11434/v1", "gemma3:12b", 180, "none");
         assertThat(enabled.isEnabled()).isTrue();
         assertThat(enabled.modelName()).isEqualTo("gemma3:12b");
     }
@@ -87,11 +87,26 @@ class LlmClientTests {
         assertThat(request.get("model").asText()).isEqualTo("test-model");
         assertThat(request.get("temperature").asInt()).isZero();
         assertThat(request.get("stream").asBoolean()).isFalse();
+        assertThat(request.get("reasoning_effort").asText()).isEqualTo("none");
         assertThat(request.get("messages")).hasSize(2);
         assertThat(request.get("messages").get(0).get("role").asText()).isEqualTo("system");
         assertThat(request.get("messages").get(0).get("content").asText()).contains("맞춤법");
         assertThat(request.get("messages").get(1).get("role").asText()).isEqualTo("user");
         assertThat(request.get("messages").get(1).get("content").asText()).isEqualTo("## 제목\n고칠 글");
+    }
+
+    // reasoning-effort 설정이 비어 있으면 요청에 reasoning_effort 칸을 넣지 않습니다. 이 칸을 모르는 LLM 서버를 위한 길입니다.
+    @Test
+    void blankReasoningEffortIsNotSent() throws Exception {
+        respond(200, """
+                { "choices": [ { "message": { "role": "assistant", "content": "고친 글" } } ] }
+                """);
+        LlmClient client = new LlmClient("http://127.0.0.1:" + server.getAddress().getPort() + "/v1", "test-model", 5, " ");
+
+        client.polish("고칠 글");
+
+        JsonNode request = objectMapper.readTree(receivedBody.get());
+        assertThat(request.has("reasoning_effort")).isFalse();
     }
 
     // 2xx가 아닌 응답은 LlmUnavailableException이고, 원인에는 상태 코드만 담습니다. 응답 본문은 담지 않습니다.
@@ -126,7 +141,7 @@ class LlmClientTests {
         int port = server.getAddress().getPort();
         server.stop(0);
 
-        assertThatThrownBy(() -> new LlmClient("http://127.0.0.1:" + port + "/v1", "test-model", 5).polish("글"))
+        assertThatThrownBy(() -> new LlmClient("http://127.0.0.1:" + port + "/v1", "test-model", 5, "none").polish("글"))
                 .isInstanceOf(LlmUnavailableException.class);
     }
 
@@ -138,6 +153,6 @@ class LlmClientTests {
 
     // 가짜 서버를 가리키는 LlmClient를 만듭니다.
     private LlmClient clientFor(String path) {
-        return new LlmClient("http://127.0.0.1:" + server.getAddress().getPort() + path, "test-model", 5);
+        return new LlmClient("http://127.0.0.1:" + server.getAddress().getPort() + path, "test-model", 5, "none");
     }
 }

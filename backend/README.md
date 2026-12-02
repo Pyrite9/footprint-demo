@@ -167,11 +167,24 @@ AI 문체·맞춤법 정리(X-11)의 환경 변수. 개발 설정과 운영 설�
 | 환경 변수 | 무엇 | 기본값 |
 |---|---|---|
 | `LLM_BASE_URL` | LLM 서버의 OpenAI 호환 주소. 서버가 뒤에 `/chat/completions`를 붙여 부름. 예: `http://localhost:11434/v1`(Ollama) | 비어 있음(꺼짐) |
-| `LLM_MODEL` | LLM 서버에 받아 둔 모델 이름. 예: `gemma3:12b` | 비어 있음(꺼짐) |
+| `LLM_MODEL` | LLM 서버에 받아 두거나 만들어 둔 모델 이름. 예: `footprint-gemma`(아래 "AI 문체·맞춤법 정리 켜기") | 비어 있음(꺼짐) |
 | `LLM_TIMEOUT_SECONDS` | LLM의 답을 기다리는 상한(초). 넘으면 500 `SERVER_ERROR` | `180` |
+| `LLM_REASONING_EFFORT` | 요청에 싣는 `reasoning_effort` 값. `none`은 모델의 생각 과정(thinking)을 끔. 이 칸을 모르는 LLM 서버가 요청을 거부하면 빈 값으로 둠(그때는 요청에 넣지 않음) | `none` |
 
 - 두 값(`LLM_BASE_URL`, `LLM_MODEL`)이 모두 채워져 있어야 켜짐. LLM 서버가 실제로 켜져 있는지는 보지 않음. 켜 두고 LLM 서버가 꺼져 있으면 다듬기 요청이 500임
 - 서버를 docker 안에서 켜고 LLM을 내 컴퓨터에서 켰으면 `localhost`는 컨테이너 자신을 가리킴. 주소를 `http://host.docker.internal:11434/v1`처럼 바꿔야 함
+
+AI 문체·맞춤법 정리 켜기(Ollama와 `gemma4:12b`. 2026.12.02 관리자 결정, GPU 메모리 16GB인 컴퓨터에서 확인함)
+
+1. Ollama를 설치함(ollama.com). 설치하면 `http://localhost:11434`에서 켜져 있음
+2. 바탕 모델을 받음(약 8GB): `ollama pull gemma4:12b`
+3. 문맥 길이를 넓힌 모델을 만듦(저장소 맨 위에서. 새로 내려받지 않음): `ollama create footprint-gemma -f infra/llm/Modelfile`
+4. 백엔드를 켤 때 환경 변수 둘을 줌: `LLM_BASE_URL=http://localhost:11434/v1`, `LLM_MODEL=footprint-gemma`
+
+- 3번을 건너뛰고 `LLM_MODEL=gemma4:12b`로 써도 짧은 글은 됨. Ollama의 기본 문맥 길이가 4096 token이라 긴 파트는 Ollama가 HTTP 400으로 거부하고 화면에는 500 `AI가 응답하지 않았습니다`가 나옴. `infra/llm/Modelfile`이 32768로 넓힘
+- 확인한 시간(RTX 5080 16GB): 짧은 파트(약 400자) 3초, 20000자 파트 63초. 모델을 처음 올릴 때는 더 걸림. GPU 메모리는 20000자에서 약 14GB를 씀
+- `gemma4:12b`는 생각 과정을 쓰는 모델임. `LLM_REASONING_EFFORT=none`(기본값)이 그것을 끔. 켜 두면 같은 400자 글에 14초가 넘게 걸림
+- GPU가 없거나 메모리가 작은 컴퓨터에서는 느리거나 올라가지 않음. 그때는 `LLM_MODEL`을 비워 AI 기능만 끔
 
 운영 설정에서 기본값이 달라지는 환경 변수: `REFRESH_COOKIE_SECURE`(개발 `false`, 운영 `true`). `true`면 refresh token cookie가 https 요청에만 실림. 저장소 맨 위 `docker-compose.yml`은 http(`localhost:5173`)라 `false`로 넣음. 제출용 실행 묶음은 https(`https://localhost`)라 묶음 compose가 `true`로 넣고 `CORS_ALLOWED_ORIGINS`도 `https://localhost`로 넣음
 

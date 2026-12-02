@@ -1,6 +1,8 @@
 package com.footprint.backend.service;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.footprint.backend.exception.LlmUnavailableException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
@@ -36,15 +38,19 @@ public class LlmClient {
 
     private final String baseUrl;
     private final String model;
+    // 요청에 실을 reasoning_effort 값입니다. 설정이 비어 있으면 null이고, 그때는 요청에 이 칸을 넣지 않습니다.
+    private final String reasoningEffort;
     private final RestClient restClient;
 
     // 설정값은 application.yml의 footprint.llm입니다. 비어 있으면 기능이 꺼질 뿐 서버는 그대로 켜집니다.
     public LlmClient(@Value("${footprint.llm.base-url}") String baseUrl,
                      @Value("${footprint.llm.model}") String model,
-                     @Value("${footprint.llm.timeout-seconds}") int timeoutSeconds) {
+                     @Value("${footprint.llm.timeout-seconds}") int timeoutSeconds,
+                     @Value("${footprint.llm.reasoning-effort}") String reasoningEffort) {
         // 주소 끝의 /는 지웁니다. 뒤에 "/chat/completions"를 붙일 때 //가 되지 않게 하기 위해서입니다.
         this.baseUrl = baseUrl.trim().replaceAll("/+$", "");
         this.model = model.trim();
+        this.reasoningEffort = reasoningEffort.isBlank() ? null : reasoningEffort.trim();
         // timeout을 정하지 않으면 LLM이 멈췄을 때 요청이 끝없이 기다립니다. 연결은 짧게, 답(read)은 설정값만큼 기다립니다.
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(CONNECT_TIMEOUT);
@@ -73,7 +79,7 @@ public class LlmClient {
     public String polish(String text) {
         ChatRequest request = new ChatRequest(model,
                 List.of(new ChatMessage("system", SYSTEM_PROMPT), new ChatMessage("user", text)),
-                0, false);
+                0, false, reasoningEffort);
         ChatResponse response;
         try {
             response = restClient.post()
@@ -113,7 +119,10 @@ public class LlmClient {
     // record는 값만 담는 클래스를 짧게 쓰는 방법입니다. 칸 이름이 그대로 JSON의 칸 이름이 됩니다.
 
     // 보내는 요청입니다. temperature 0은 같은 글에 늘 같은 답을 내게 하고, stream false는 답을 한 번에 받게 합니다.
-    private record ChatRequest(String model, List<ChatMessage> messages, int temperature, boolean stream) { }
+    // reasoning_effort "none"은 답하기 전에 생각 과정을 길게 쓰는 모델(gemma4 등)의 생각을 끕니다. 교정에는 생각이 필요 없고, 끄면 훨씬 빨리 끝납니다.
+    // @JsonProperty: JSON의 칸 이름을 정합니다(Java 이름은 reasoningEffort). @JsonInclude(NON_NULL): 값이 null이면 이 칸을 JSON에 넣지 않습니다.
+    private record ChatRequest(String model, List<ChatMessage> messages, int temperature, boolean stream,
+                               @JsonProperty("reasoning_effort") @JsonInclude(JsonInclude.Include.NON_NULL) String reasoningEffort) { }
 
     // 대화의 한 줄입니다. role은 system(지시문), user(다듬을 글), assistant(LLM의 답)입니다. 받을 때는 모르는 칸을 넘어갑니다.
     @JsonIgnoreProperties(ignoreUnknown = true)

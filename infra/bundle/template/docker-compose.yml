@@ -79,6 +79,8 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-180}
+      # 모델의 생각 과정(thinking)을 끄는 값입니다. .env에 적지 않으면 none입니다.
+      LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-none}
       # 컨테이너의 기본 시간대는 UTC라서 기록 시각이 9시간 이르게 저장됩니다. 한국 시간으로 맞춥니다.
       TZ: Asia/Seoul
     # 컨테이너 안에서 host.docker.internal이라는 이름으로 이 컴퓨터를 부를 수 있게 합니다. 이 컴퓨터에서 도는 로컬 LLM(Ollama 등)을 부를 때 씁니다.
