@@ -4,6 +4,9 @@ import com.footprint.backend.entity.Confirmation;
 import com.footprint.backend.entity.Contribution;
 import com.footprint.backend.entity.Deliverable;
 import com.footprint.backend.entity.LeaderHistory;
+import com.footprint.backend.entity.Report;
+import com.footprint.backend.entity.ReportPart;
+import com.footprint.backend.entity.ReportPartVersion;
 import com.footprint.backend.entity.RoleHistory;
 import com.footprint.backend.entity.TeamMember;
 import com.footprint.backend.service.TeamRecords;
@@ -15,15 +18,18 @@ import java.util.List;
 
 // 기록 열람의 한 줄입니다. 값이 없는 칸은 null입니다. 건수나 점수는 담지 않습니다.
 // teamMemberId: 이 일을 한(맡은) 조원입니다. target: 확인받은 기록의 주인 또는 이전 조장입니다.
+// reportId, reportTitle: 보고서 줄에만 있습니다. reportPartId: 보고서 파트 줄에만 있습니다.
 public record RecordResponse(String type, LocalDateTime occurredAt, Long teamMemberId, String memberName,
                              Long targetTeamMemberId, String targetMemberName, String title, String roleName,
-                             String previousRoleName, Long deliverableId, Long contributionId) {
+                             String previousRoleName, Long deliverableId, Long contributionId,
+                             Long reportId, Long reportPartId, String reportTitle) {
 
     // 조의 기록을 한 목록으로 펼쳐 최근 것부터 놓습니다. 시각이 같은 줄은 나중에 일어났을 일이 위에 오도록 넣는 순서를 정했습니다.
     public static List<RecordResponse> listFrom(TeamRecords records) {
         List<RecordResponse> rows = new ArrayList<>();
         if (records.evaluationStartedAt() != null) {
-            rows.add(new RecordResponse("EVALUATION_STARTED", records.evaluationStartedAt(), null, null, null, null, null, null, null, null, null));
+            rows.add(new RecordResponse("EVALUATION_STARTED", records.evaluationStartedAt(), null, null, null, null, null, null, null, null, null,
+                    null, null, null));
         }
         for (LeaderHistory history : records.leaderHistories()) {
             rows.add(leaderRow(history));
@@ -34,6 +40,7 @@ public record RecordResponse(String type, LocalDateTime occurredAt, Long teamMem
         for (Contribution contribution : records.contributions()) {
             addContributionRows(rows, contribution);
         }
+        addReportRows(rows, records);
         for (Deliverable deliverable : records.deliverables()) {
             addDeliverableRows(rows, deliverable);
         }
@@ -50,7 +57,7 @@ public record RecordResponse(String type, LocalDateTime occurredAt, Long teamMem
         TeamMember newLeader = history.getNewLeader();
         TeamMember previousLeader = history.getPreviousLeader();
         return new RecordResponse("LEADER_CHANGED", history.getChangedAt(), newLeader.getId(), newLeader.getMember().getName(),
-                previousLeader.getId(), previousLeader.getMember().getName(), null, null, null, null, null);
+                previousLeader.getId(), previousLeader.getMember().getName(), null, null, null, null, null, null, null, null);
     }
 
     // 완료확인 한 건을 줄로 바꿉니다. 취소했으면 취소 줄도 더합니다.
@@ -71,7 +78,7 @@ public record RecordResponse(String type, LocalDateTime occurredAt, Long teamMem
         Long deliverableId = deliverable != null ? deliverable.getId() : null;
         Long contributionId = contribution != null ? contribution.getId() : null;
         return new RecordResponse(type, occurredAt, confirmer.getId(), confirmer.getMember().getName(),
-                target.getId(), target.getMember().getName(), title, null, null, deliverableId, contributionId);
+                target.getId(), target.getMember().getName(), title, null, null, deliverableId, contributionId, null, null, null);
     }
 
     // 기여 항목 한 건을 줄로 바꿉니다. 취소와 보고가 있으면 그 줄도 더합니다.
@@ -89,7 +96,41 @@ public record RecordResponse(String type, LocalDateTime occurredAt, Long teamMem
     private static RecordResponse contributionRow(String type, LocalDateTime occurredAt, Contribution contribution) {
         TeamMember assignee = contribution.getAssignee();
         return new RecordResponse(type, occurredAt, assignee.getId(), assignee.getMember().getName(),
-                null, null, contribution.getTitle(), null, null, null, contribution.getId());
+                null, null, contribution.getTitle(), null, null, null, contribution.getId(), null, null, null);
+    }
+
+    // 보고서, 파트, 판을 줄로 바꿉니다. 시각이 같으면 파트 취소, 파트 글 저장, 파트 등록, 보고서 등록 순이 되도록 종류별로 차례로 넣습니다.
+    // 파트 순서 바꾸기는 시각을 저장하지 않아서 줄이 없습니다.
+    private static void addReportRows(List<RecordResponse> rows, TeamRecords records) {
+        for (ReportPart part : records.reportParts()) {
+            if (part.getCanceledAt() != null) {
+                rows.add(reportPartRow("REPORT_PART_CANCELED", part.getCanceledAt(), part));
+            }
+        }
+        // 판은 최근에 저장한 것부터 들어 있습니다. 판 번호와 글은 담지 않습니다.
+        for (ReportPartVersion version : records.reportPartVersions()) {
+            rows.add(reportPartRow("REPORT_PART_VERSION_SAVED", version.getCreatedAt(), version.getPart()));
+        }
+        for (ReportPart part : records.reportParts()) {
+            rows.add(reportPartRow("REPORT_PART_CREATED", part.getCreatedAt(), part));
+        }
+        for (Report report : records.reports()) {
+            rows.add(reportRow(report));
+        }
+    }
+
+    // 보고서 등록 줄입니다. 조장이 만들지만 누가 했는지 저장하지 않으므로 조원 칸은 비웁니다.
+    private static RecordResponse reportRow(Report report) {
+        return new RecordResponse("REPORT_CREATED", report.getCreatedAt(), null, null,
+                null, null, report.getTitle(), null, null, null, null, report.getId(), null, report.getTitle());
+    }
+
+    // 보고서 파트 줄입니다. 등록과 취소는 조장이 하지만 누가 했는지 저장하지 않으므로, teamMemberId는 언제나 담당 조원입니다.
+    private static RecordResponse reportPartRow(String type, LocalDateTime occurredAt, ReportPart part) {
+        TeamMember assignee = part.getAssignee();
+        Report report = part.getReport();
+        return new RecordResponse(type, occurredAt, assignee.getId(), assignee.getMember().getName(),
+                null, null, part.getTitle(), null, null, null, null, report.getId(), part.getId(), report.getTitle());
     }
 
     // 산출물 한 건을 줄로 바꿉니다. 삭제했으면 삭제 줄도 더합니다.
@@ -104,7 +145,7 @@ public record RecordResponse(String type, LocalDateTime occurredAt, Long teamMem
     private static RecordResponse deliverableRow(String type, LocalDateTime occurredAt, Deliverable deliverable) {
         TeamMember uploader = deliverable.getTeamMember();
         return new RecordResponse(type, occurredAt, uploader.getId(), uploader.getMember().getName(),
-                null, null, deliverable.getFileName(), deliverable.getRoleName(), null, deliverable.getId(), null);
+                null, null, deliverable.getFileName(), deliverable.getRoleName(), null, deliverable.getId(), null, null, null, null);
     }
 
     // 한 조원의 역할 변경과 첫 지정을 줄로 바꿉니다. 이력은 최근 것부터이므로, 지금 역할에서 시작해 한 칸씩 과거로 갑니다.
@@ -127,6 +168,6 @@ public record RecordResponse(String type, LocalDateTime occurredAt, Long teamMem
     // 역할 줄입니다.
     private static RecordResponse roleRow(String type, LocalDateTime occurredAt, TeamMember teamMember, String roleName, String previousRoleName) {
         return new RecordResponse(type, occurredAt, teamMember.getId(), teamMember.getMember().getName(),
-                null, null, null, roleName, previousRoleName, null, null);
+                null, null, null, roleName, previousRoleName, null, null, null, null, null);
     }
 }

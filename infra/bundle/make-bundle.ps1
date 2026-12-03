@@ -1,4 +1,5 @@
 ﻿# 제출용 실행 묶음(폴더 하나)을 만듭니다. Windows PowerShell용입니다(O-3).
+# GitHub Actions의 release workflow(.github/workflows/release.yml)도 Linux의 PowerShell(pwsh)로 이 파일을 실행합니다(X-15).
 # 사용법(저장소 맨 위에서): .\infra\bundle\make-bundle.ps1
 #   버전을 직접 정하려면: .\infra\bundle\make-bundle.ps1 -Version 2026.12.11
 # 결과: infra\bundle\out\footprint-demo\ 폴더. 이 폴더를 통째로 USB에 복사합니다. out 폴더는 저장소에 올라가지 않습니다(.gitignore).
@@ -17,9 +18,10 @@ function Invoke-Docker {
     if ($LASTEXITCODE -ne 0) { throw "docker 명령이 실패했습니다: docker $args" }
 }
 
-$repoDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
+$repoDir = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $templateDir = Join-Path $PSScriptRoot "template"
-$outDir = Join-Path $PSScriptRoot "out\footprint-demo"
+# 경로 안의 구분자는 /로 적습니다. Windows의 Join-Path는 /를 \로 바꿔 주고, Linux(GitHub Actions의 release workflow)는 \를 구분자로 읽지 못합니다.
+$outDir = Join-Path $PSScriptRoot "out/footprint-demo"
 $utf8 = New-Object System.Text.UTF8Encoding $false
 
 # 줄 목록을 BOM 없는 UTF-8, 줄 끝 LF로 씁니다. WriteAllLines는 Windows에서 CRLF로 써서, sha256sum -c가 파일 이름 끝의 \r까지 읽어 실패합니다.
@@ -43,7 +45,7 @@ $proxyImage = "nginx:1.28-alpine"
 # 받은 파일은 infra\bundle\cache\mkcert에 두고 다음부터 다시 받지 않습니다(.gitignore).
 # sha256: 받은 파일이 공개된 파일과 같은지 비교하는 고정값입니다. 다르면 묶음을 만들지 않고 멈춥니다.
 $mkcertVersion = "v1.4.4"
-$mkcertCacheDir = Join-Path $PSScriptRoot "cache\mkcert"
+$mkcertCacheDir = Join-Path $PSScriptRoot "cache/mkcert"
 $mkcertFiles = [ordered]@{
     "mkcert-windows-amd64.exe" = @{ Asset = "mkcert-$mkcertVersion-windows-amd64.exe"; Sha256 = 'd2660b50a9ed59eada480750561c96abc2ed4c9a38c6a24d93e30e0977631398' }
     "mkcert-darwin-amd64"      = @{ Asset = "mkcert-$mkcertVersion-darwin-amd64"; Sha256 = 'a32dfab51f1845d51e810db8e47dcf0e6b51ae3422426514bf5a2b8302e97d4e' }
@@ -124,7 +126,7 @@ foreach ($name in $mkcertFiles.Keys) {
 # 백업·복구 스크립트(O-4)를 넣습니다. 묶음 안에서는 backup 폴더에 있어서, 스크립트가 읽는 ..\.env가 묶음의 .env가 됩니다.
 # 복구 연습용 compose 파일(docker-compose.restore-check.yml)은 저장소의 infra 폴더가 있어야 쓰여서 넣지 않습니다.
 foreach ($name in @("backup.ps1", "backup.sh", "restore.ps1", "restore.sh", "count-rows.sql")) {
-    Copy-Item -Path (Join-Path $repoDir "infra\backup\$name") -Destination (Join-Path $outDir "backup")
+    Copy-Item -Path (Join-Path $repoDir "infra/backup/$name") -Destination (Join-Path $outDir "backup")
 }
 
 # 5. 이미지를 tar 파일로 저장합니다. 받는 컴퓨터의 start 스크립트가 images.txt를 보고 없는 이미지만 docker load 합니다.
@@ -139,10 +141,10 @@ $images = [ordered]@{
 }
 $imageLines = @("# tar 파일 이름|이미지 이름. start 스크립트가 이 컴퓨터에 없는 이미지만 docker load 합니다")
 foreach ($tarName in $images.Keys) {
-    Invoke-Docker save --platform $platform -o (Join-Path $outDir "images\$tarName") $images[$tarName]
+    Invoke-Docker save --platform $platform -o (Join-Path $outDir "images/$tarName") $images[$tarName]
     $imageLines += "$tarName|$($images[$tarName])"
 }
-Write-LfFile (Join-Path $outDir "images\images.txt") $imageLines
+Write-LfFile (Join-Path $outDir "images/images.txt") $imageLines
 
 # 6. 버전 파일과 해시 파일을 씁니다. VERSION.txt는 어느 commit으로 만들었는지, SHA256SUMS.txt는 복사한 뒤 파일이 같은지 보는 데 씁니다.
 Write-Host "5/5 버전·해시 파일을 씁니다"

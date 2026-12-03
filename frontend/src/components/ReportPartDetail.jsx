@@ -14,7 +14,7 @@ function ReportPartDetail({ part, isRecordingLeader, onCancel, busy }) {
                 {part.canceledAt !== null && <dt>취소</dt>}
                 {part.canceledAt !== null && <dd>{formatDateTime(part.canceledAt)}</dd>}
             </dl>
-            <p className="sub small">파트의 글은 담당 조원이 씁니다. 글쓰기 화면은 아직 없습니다.</p>
+            <p className="sub small">파트의 글은 담당 조원이 기록 단계에서 씁니다. 다른 조원과 교수는 읽기만 합니다.</p>
             {isRecordingLeader && part.canceledAt === null && (
                 <div><button type="button" className="btn danger" onClick={onCancel} disabled={busy}>파트 취소</button></div>
             )}

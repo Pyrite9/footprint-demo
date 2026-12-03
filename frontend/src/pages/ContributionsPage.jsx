@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useParams } from 'react-router'
 import { getMe } from '../api/auth'
+import { createContributionComment, getContributionComments } from '../api/comments'
 import { cancelConfirmation, confirmContribution, getContributionConfirmations } from '../api/confirmations'
 import { cancelContribution, createContribution, getContributions, reportContribution } from '../api/contributions'
 import { getTeam, getTeamMembers } from '../api/teams'
+import CommentThread from '../components/CommentThread'
 import ConfirmBox from '../components/ConfirmBox'
 import ContributionCreateForm from '../components/ContributionCreateForm'
 import ContributionDetail from '../components/ContributionDetail'
@@ -46,6 +48,14 @@ function ContributionsPage() {
     const [confirmations, setConfirmations] = useState([])
     // 완료확인과 확인 취소는 서로 끝날 때까지 막습니다.
     const [confirmationBusy, setConfirmationBusy] = useState(false)
+    // 연 항목의 댓글(먼저 쓴 것부터)입니다. null은 아직 불러오지 못한 상태입니다.
+    const [comments, setComments] = useState(null)
+    const [commentDraft, setCommentDraft] = useState('')
+    const [commentSubmitting, setCommentSubmitting] = useState(false)
+    // 방금 단 댓글의 번호입니다. 화면 읽기 프로그램에 "댓글을 달았습니다"를 알릴 때 씁니다.
+    const [lastCommentId, setLastCommentId] = useState(null)
+    // 댓글에서 부를 조원의 조 참여 번호입니다. 고른 순서대로 둡니다.
+    const [commentMentionIds, setCommentMentionIds] = useState([])
 
     useEffect(() => {
         Promise.all([getMe(), getTeam(teamId), getTeamMembers(teamId), getContributions(teamId)])
@@ -76,9 +86,35 @@ function ContributionsPage() {
         }
     }, [selectedId])
 
-    // 항목을 오른쪽 상세에 엽니다. 다른 줄의 메모와 이력, 확인 상자는 지웁니다.
+    // 항목을 열면 그 항목의 댓글을 불러옵니다. 댓글이 없으면 빈 배열이 옵니다.
+    useEffect(() => {
+        if (selectedId === null) return undefined
+        // 완료확인 이력과 같은 까닭으로, 줄이 바뀌면 이전 요청의 결과를 버립니다.
+        let ignore = false
+        getContributionComments(selectedId)
+            .then((data) => {
+                if (!ignore) setComments(data)
+            })
+            .catch((err) => {
+                if (!ignore) setActionError(err.message)
+            })
+        return () => {
+            ignore = true
+        }
+    }, [selectedId])
+
+    // 항목을 오른쪽 상세에 엽니다. 다른 줄의 메모와 이력, 댓글, 확인 상자는 지웁니다.
     function handleSelect(contributionId) {
+        // 댓글을 다는 중에는 다른 줄로 옮기지 않습니다. 늦게 온 결과가 다른 항목의 댓글 목록에 붙기 때문입니다.
+        if (commentSubmitting) return
         setActionError(null)
+        // 이미 연 줄을 다시 누르면 번호가 그대로라 댓글을 다시 불러오지 않으므로 비우지 않습니다.
+        if (contributionId !== selectedId) {
+            setComments(null)
+            setCommentDraft('')
+            setLastCommentId(null)
+            setCommentMentionIds([])
+        }
         setSelectedId(contributionId)
         setMemo('')
         setConfirmations([])
@@ -159,6 +195,21 @@ function ContributionsPage() {
             .finally(() => setConfirmationBusy(false))
     }
 
+    // 열어 둔 항목에 댓글을 답니다. 성공하면 새 댓글을 목록 맨 끝(최근)에 더하고 칸과 부를 조원을 비웁니다.
+    function handleSubmitComment() {
+        setActionError(null)
+        setCommentSubmitting(true)
+        createContributionComment(selectedId, commentDraft, commentMentionIds)
+            .then((created) => {
+                setComments([...comments, created])
+                setCommentDraft('')
+                setCommentMentionIds([])
+                setLastCommentId(created.id)
+            })
+            .catch((err) => setActionError(err.message))
+            .finally(() => setCommentSubmitting(false))
+    }
+
     if (loading) return <PageLoading />
     if (error) return <PageError message={error} />
 
@@ -170,6 +221,9 @@ function ContributionsPage() {
     const busy = creating || reporting || canceling
     const shownContributions = statusTab === '전체' ? contributions : contributions.filter((contribution) => contributionStatusOf(contribution) === statusTab)
     const selectedContribution = contributions.find((contribution) => contribution.id === selectedId)
+    const isMember = myTeamMember !== undefined
+    // 댓글에서 부를 수 있는 조원입니다. 같은 조에서 나를 뺀 조원입니다.
+    const mentionCandidates = isMember ? members.filter((member) => member.id !== myTeamMember.id) : []
 
     return (
         <>
@@ -251,11 +305,33 @@ function ContributionsPage() {
                             onCancelConfirmation={handleCancelConfirmation}
                             confirmationBusy={confirmationBusy}
                         />
+                        {/* 댓글은 ContributionDetail 밖에 따로 그립니다. 근거 패널이 ContributionDetail을 함께 쓰는데, 근거 패널에는 댓글을 넣지 않기 때문입니다. */}
+                        <CommentThread
+                            comments={comments}
+                            canWrite={isMember && isRecording && selectedContribution.canceledAt === null}
+                            note={commentNoteOf(isMember, isRecording, selectedContribution.canceledAt !== null)}
+                            draft={commentDraft}
+                            onDraftChange={setCommentDraft}
+                            mentionCandidates={mentionCandidates}
+                            mentionIds={commentMentionIds}
+                            onMentionIdsChange={setCommentMentionIds}
+                            onSubmit={handleSubmitComment}
+                            submitting={commentSubmitting}
+                            lastAddedId={lastCommentId}
+                        />
                     </DetailPanel>
                 )}
             </div>
         </>
     )
+}
+
+// 댓글을 달 수 없을 때의 안내입니다. 교수는 댓글을 달지 않으므로 안내하지 않습니다(null). 달 수 있으면 null입니다.
+function commentNoteOf(isMember, isRecording, isCanceled) {
+    if (!isMember) return null
+    if (!isRecording) return '평가 단계에서는 댓글을 달 수 없습니다.'
+    if (isCanceled) return '취소된 항목에는 댓글을 달 수 없습니다.'
+    return null
 }
 
 export default ContributionsPage

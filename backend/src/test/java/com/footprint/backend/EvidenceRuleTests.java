@@ -3,11 +3,17 @@ package com.footprint.backend;
 import com.footprint.backend.entity.Confirmation;
 import com.footprint.backend.entity.Contribution;
 import com.footprint.backend.entity.Deliverable;
+import com.footprint.backend.entity.Report;
+import com.footprint.backend.entity.ReportPart;
+import com.footprint.backend.entity.ReportPartVersion;
 import com.footprint.backend.entity.Team;
 import com.footprint.backend.entity.TeamMember;
 import com.footprint.backend.repository.ConfirmationRepository;
 import com.footprint.backend.repository.ContributionRepository;
 import com.footprint.backend.repository.DeliverableRepository;
+import com.footprint.backend.repository.ReportPartRepository;
+import com.footprint.backend.repository.ReportPartVersionRepository;
+import com.footprint.backend.repository.ReportRepository;
 import com.footprint.backend.repository.TeamMemberRepository;
 import com.footprint.backend.repository.TeamRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -40,6 +47,9 @@ class EvidenceRuleTests {
     private final DeliverableRepository deliverableRepository;
     private final ContributionRepository contributionRepository;
     private final ConfirmationRepository confirmationRepository;
+    private final ReportRepository reportRepository;
+    private final ReportPartRepository reportPartRepository;
+    private final ReportPartVersionRepository reportPartVersionRepository;
 
     private Team team;
     private TeamMember student01;
@@ -50,13 +60,17 @@ class EvidenceRuleTests {
     @Autowired
     EvidenceRuleTests(MockMvc mockMvc, TeamRepository teamRepository, TeamMemberRepository teamMemberRepository,
                       DeliverableRepository deliverableRepository, ContributionRepository contributionRepository,
-                      ConfirmationRepository confirmationRepository) {
+                      ConfirmationRepository confirmationRepository, ReportRepository reportRepository,
+                      ReportPartRepository reportPartRepository, ReportPartVersionRepository reportPartVersionRepository) {
         this.api = new TestApi(mockMvc);
         this.teamRepository = teamRepository;
         this.teamMemberRepository = teamMemberRepository;
         this.deliverableRepository = deliverableRepository;
         this.contributionRepository = contributionRepository;
         this.confirmationRepository = confirmationRepository;
+        this.reportRepository = reportRepository;
+        this.reportPartRepository = reportPartRepository;
+        this.reportPartVersionRepository = reportPartVersionRepository;
     }
 
     // 평가 단계 조의 조원 3명을 찾아 둡니다.
@@ -169,6 +183,49 @@ class EvidenceRuleTests {
         TestApi.expectError(api.get(evidencePath(otherTeamMember), token), 404, "NOT_FOUND");
         TestApi.expectError(api.get("/teams/999999/members/" + student02.getId() + "/evidence", token), 404, "NOT_FOUND");
         TestApi.expectError(api.get("/teams/" + team.getId() + "/members/abc/evidence", token), 400, "INVALID_INPUT");
+    }
+
+    // 그 조원이 담당인 보고서 파트를 최근에 등록한 것부터 돌려줍니다(X-12-4). 다른 조원이 맡은 파트는 없고, 취소된 파트도 나옵니다.
+    // 판은 최근 판부터이고 번호와 저장 시각만 담습니다. 글과 건수는 담지 않습니다.
+    // 평가 단계의 조에는 API로 보고서와 파트를 만들 수 없어서 Repository로 바로 저장해 둡니다.
+    @Test
+    void reportPartsOfTargetAreGiven() throws Exception {
+        Report report = reportRepository.save(new Report(team, "중간 보고서"));
+        ReportPart written = reportPartRepository.save(new ReportPart(report, student02, "3. 구현", 1));
+        reportPartRepository.save(new ReportPart(report, student03, "4. 시험", 2));
+        ReportPart canceled = reportPartRepository.save(new ReportPart(report, student02, "5. 정리", 3));
+        canceled.cancel();
+        ReportPartVersion first = reportPartVersionRepository.save(new ReportPartVersion(written, 1, "첫 판"));
+        ReportPartVersion second = reportPartVersionRepository.save(new ReportPartVersion(written, 2, "둘째 판"));
+
+        api.get(evidencePath(student02), api.login("student01@example.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reportParts[*].id", contains(canceled.getId().intValue(), written.getId().intValue())))
+                .andExpect(jsonPath("$.reportParts[0].canceledAt").isNotEmpty())
+                .andExpect(jsonPath("$.reportParts[0].versions", hasSize(0)))
+                .andExpect(jsonPath("$.reportParts[1].canceledAt").isEmpty())
+                .andExpect(jsonPath("$.reportParts[1].reportId").value(report.getId()))
+                .andExpect(jsonPath("$.reportParts[1].reportTitle").value("중간 보고서"))
+                .andExpect(jsonPath("$.reportParts[1].title").value("3. 구현"))
+                .andExpect(jsonPath("$.reportParts[1].assigneeMemberId").value(student02.getMember().getId()))
+                .andExpect(jsonPath("$.reportParts[1].assigneeName").value("이서연"))
+                .andExpect(jsonPath("$.reportParts[1].versions[*].id", contains(second.getId().intValue(), first.getId().intValue())))
+                .andExpect(jsonPath("$.reportParts[1].versions[*].versionNo", contains(2, 1)))
+                .andExpect(jsonPath("$.reportParts[1].versions[0].createdAt").isNotEmpty())
+                .andExpect(jsonPath("$.reportParts[1].versions[0].content").doesNotExist())
+                .andExpect(jsonPath("$.reportParts[1].versionCount").doesNotExist())
+                .andExpect(jsonPath("$.reportParts[1].sortOrder").doesNotExist());
+    }
+
+    // 맡은 파트가 없으면 빈 목록입니다.
+    @Test
+    void noReportPartsGivesEmptyList() throws Exception {
+        Report report = reportRepository.save(new Report(team, "중간 보고서"));
+        reportPartRepository.save(new ReportPart(report, student02, "3. 구현", 1));
+
+        api.get(evidencePath(student01), api.login("student03@example.com"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reportParts", hasSize(0)));
     }
 
     // 평가 단계 조에서 한 조원의 근거 주소를 만듭니다.

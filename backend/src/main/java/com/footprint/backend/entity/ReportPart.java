@@ -40,10 +40,15 @@ public class ReportPart {
     // 취소 시각입니다. 취소하지 않았으면 null입니다.
     private LocalDateTime canceledAt;
 
-    public ReportPart(Report report, TeamMember assignee, String title) {
+    // 보고서 안에서의 순서 번호입니다. 작은 번호가 앞입니다. 응답에 담지 않고 목록의 순서로만 씁니다.
+    @Column(nullable = false)
+    private int sortOrder;
+
+    public ReportPart(Report report, TeamMember assignee, String title, int sortOrder) {
         this.report = report;
         this.assignee = assignee;
         this.title = title;
+        this.sortOrder = sortOrder;
         this.createdAt = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);
     }
 
@@ -55,5 +60,10 @@ public class ReportPart {
     // 취소 시각을 기록합니다. 행은 지우지 않습니다. 시각은 서버가 넣습니다.
     public void cancel() {
         this.canceledAt = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);
+    }
+
+    // 순서 번호를 바꿉니다. 조장이 파트 순서를 바꿀 때만 씁니다. 바뀐 시각과 이전 번호는 남기지 않습니다.
+    public void changeSortOrder(int sortOrder) {
+        this.sortOrder = sortOrder;
     }
 }

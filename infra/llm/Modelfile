@@ -1,0 +1,11 @@
+# AI 문체·맞춤법 정리(X-11)에 쓰는 로컬 LLM 모델을 만드는 파일입니다. Ollama가 읽습니다.
+# 만드는 법(저장소 맨 위에서): ollama pull gemma4:12b 다음에 ollama create footprint-gemma -f infra/llm/Modelfile
+# 만든 뒤 백엔드에 LLM_MODEL=footprint-gemma 로 알려 줍니다(backend/README.md "AI 문체·맞춤법 정리 켜기").
+
+# 바탕 모델입니다. 내려받는 크기는 약 8GB이고, GPU 메모리가 16GB인 컴퓨터에서 확인했습니다.
+FROM gemma4:12b
+
+# num_ctx: 모델이 한 번에 읽고 쓸 수 있는 길이(token)입니다. 보낸 글과 고친 글이 함께 이 안에 들어가야 합니다.
+# Ollama의 기본값은 4096이라 긴 파트(20000자)는 HTTP 400으로 거부됩니다. 20000자가 들어가도록 32768로 넓힙니다.
+# 넓힐수록 GPU 메모리를 더 씁니다. 메모리가 모자라면 이 값을 줄이고, 그때는 긴 파트를 다듬을 수 없습니다.
+PARAMETER num_ctx 32768

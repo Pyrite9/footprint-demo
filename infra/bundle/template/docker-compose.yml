@@ -75,8 +75,18 @@ services:
       # 화면 주소(Origin)입니다. refresh token을 쓰는 요청의 Origin 검사(AuthService.checkOrigin)와 CORS가 이 값을 씁니다.
       # 브라우저가 보내는 Origin과 글자가 똑같아야 합니다. 443은 https의 기본 포트라서 브라우저가 포트를 붙이지 않습니다.
       CORS_ALLOWED_ORIGINS: https://localhost
+      # AI로 문체·맞춤법 정리(X-11)에 쓰는 로컬 LLM의 주소와 모델 이름입니다. .env에서 비워 두면 AI 기능만 꺼지고 나머지는 그대로입니다.
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-180}
+      # 모델의 생각 과정(thinking)을 끄는 값입니다. .env에 적지 않으면 none입니다.
+      LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-none}
       # 컨테이너의 기본 시간대는 UTC라서 기록 시각이 9시간 이르게 저장됩니다. 한국 시간으로 맞춥니다.
       TZ: Asia/Seoul
+    # 컨테이너 안에서 host.docker.internal이라는 이름으로 이 컴퓨터를 부를 수 있게 합니다. 이 컴퓨터에서 도는 로컬 LLM(Ollama 등)을 부를 때 씁니다.
+    # Docker Desktop(Windows, macOS)은 이 줄이 없어도 되지만 Linux의 Docker는 이 줄이 있어야 합니다.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # 이 컴퓨터(127.0.0.1)에서만 열립니다. 상태 확인과 Postman용입니다.
     # 화면은 이 포트를 쓰지 않고 화면 컨테이너의 nginx를 거쳐 compose 안의 네트워크(서비스 이름 backend)로 부릅니다.
     ports:

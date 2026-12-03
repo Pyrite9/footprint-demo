@@ -517,6 +517,11 @@ code {
   min-width: 0;
 }
 
+/* 긴 글을 쓰는 상세(보고서 파트)는 더 넓게 시작합니다. 목록 쪽은 그만큼 줄어듭니다. */
+.detail.wide {
+  flex-basis: 520px;
+}
+
 .detail-in {
   display: flex;
   flex-direction: column;
@@ -993,6 +998,117 @@ code {
   min-width: 500px;
 }
 
+/* 조장에게만 순서 칸("위로", "아래로")이 더 붙은 파트 표입니다. */
+.cols-report-part-order {
+  grid-template-columns: minmax(160px, 1fr) 104px 72px 84px 140px;
+  min-width: 640px;
+}
+
+/* 표 안에 넣는 작은 버튼입니다. */
+.btn.sm {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+/* 합본에서 빠진 파트 제목 목록입니다. */
+.missing-parts {
+  padding-left: 18px;
+  list-style: disc;
+}
+
+/* 합본에서 AI가 다듬은 글을 볼 때 함께 띄우는 고정 안내입니다. 원문이 아니라는 것이 눈에 띄게 경고 색을 씁니다. */
+.polish-note {
+  margin: 10px 0;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-weight: 550;
+}
+
+/* react-markdown이 그린 합본 글입니다. 제목, 문단, 목록, 인용, 코드에 최소한의 여백만 줍니다.
+   > *: 바로 아래 요소끼리 위아래 간격을 둡니다. 첫 요소 위에는 두지 않습니다. */
+.markdown {
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.markdown > * + * {
+  margin-top: 0.8em;
+}
+
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.markdown h1 {
+  font-size: 22px;
+}
+
+.markdown h2 {
+  font-size: 19px;
+}
+
+.markdown h3 {
+  font-size: 16px;
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: 22px;
+}
+
+.markdown ul {
+  list-style: disc;
+}
+
+.markdown ol {
+  list-style: decimal;
+}
+
+.markdown blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--line-strong);
+  color: var(--muted);
+}
+
+.markdown code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--inset);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.92em;
+}
+
+/* 여러 줄 코드는 줄을 바꾸지 않고 옆으로 스크롤합니다. */
+.markdown pre {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--inset);
+  overflow-x: auto;
+}
+
+.markdown pre code {
+  padding: 0;
+  background: none;
+}
+
+.markdown a {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+
+.markdown hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
 .cols-member {
   grid-template-columns: minmax(170px, 1fr) 130px 88px;
   min-width: 444px;
@@ -1202,6 +1318,87 @@ code {
 textarea.input {
   min-height: 84px;
   resize: vertical;
+}
+
+/*
+  보고서 파트의 글쓰기 칸입니다. field-sizing: content: 쓴 글의 줄 수만큼 칸이 자랍니다.
+  이 속성을 모르는 브라우저는 그냥 높이가 고정된 칸이 되고 안에서 스크롤합니다.
+  textarea.input의 min-height를 이기려고 .input.write-area로 씁니다. 폭은 .input의 width: 100%로 고정하고, 높이는 최소 8줄, 최대 24줄(lh: 한 줄의 높이)입니다. 넘으면 안에서 스크롤합니다.
+*/
+.input.write-area {
+  field-sizing: content;
+  min-block-size: 8lh;
+  max-block-size: 24lh;
+}
+
+/* 댓글 목록과 댓글 form입니다(X-14-2). 댓글마다, 칸마다 사이를 띄웁니다. */
+.comment-list,
+.comment-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ol의 기본 번호와 안쪽 여백을 지웁니다. ul은 위에서 이미 지웠습니다. */
+.comment-list {
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 댓글 칸입니다. .input.write-area처럼 쓴 줄 수만큼 자라고, 최소 3줄, 최대 12줄입니다. 모르는 브라우저는 고정 높이로 스크롤합니다. */
+.input.comment-area {
+  field-sizing: content;
+  min-block-size: 3lh;
+  max-block-size: 12lh;
+}
+
+/* 댓글에서 부를 조원 묶음입니다(X-14-3). fieldset의 기본 테두리를 다른 칸과 같은 선 색으로 바꾸고, 조원을 한 줄씩 놓습니다. */
+.mention-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+/* 체크박스 바로 뒤에 이름을 놓습니다. 이름을 눌러도 체크박스가 바뀝니다(label의 for). */
+.mention-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 판 목록입니다. 판마다 한 줄씩 띄웁니다. */
+.version-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 근거 패널의 보고서 파트 목록입니다. 파트마다 아래에 판 줄을 둡니다. */
+.evidence-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 한 파트의 판 줄입니다. "N판 · 저장 시각"을 조금 들여 씁니다. */
+.part-versions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  padding-left: 12px;
+}
+
+/* 지금 보고 있는 판입니다. 색만으로 구분하지 않도록 밑줄도 긋습니다. */
+.version-list [aria-pressed="true"] {
+  color: var(--accent-text);
+  text-decoration: underline;
 }
 
 /* 파일 고르는 칸입니다. label로 감싸서 어디를 눌러도 파일 창이 열립니다. */
@@ -1731,6 +1928,63 @@ textarea.input {
   border-top: 1px solid var(--line);
 }
 
+/* 칸반 보드(BoardPage)입니다. 열의 수는 화면 폭이 아니라 본문 폭으로 정합니다. 메뉴가 붙는 폭에 따라 본문 폭이 달라지기 때문입니다. */
+/* container: 이 상자를 크기 기준으로 삼아, 안쪽의 @container 규칙이 이 상자의 폭을 봅니다. 기준 상자는 자기 자신의 폭으로 바뀌지 못해서 .board를 한 겹 감쌉니다. */
+.board-wrap {
+  container: board / inline-size;
+}
+
+/* 좁으면 열을 세로로 쌓습니다. 순서는 HTML 순서(시작 전 → 글 쓰는 중 → 보고됨 → 취소됨) 그대로입니다. */
+.board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+
+@container board (inline-size > 560px) {
+  .board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container board (inline-size > 960px) {
+  .board {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.board-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+.board-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.board-card header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.board-card h3 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 /* ---------- 6) 폰 폭 ---------- */
 
 /*
@@ -1747,6 +2001,11 @@ textarea.input {
     bottom: 8px;
     z-index: 20;
     width: 380px;
+  }
+
+  /* 넓은 상세는 겹쳐 열 때도 넓게 둡니다. 화면이 좁으면 양쪽 8px만 남깁니다. */
+  .detail.wide {
+    width: min(600px, calc(100vw - 16px));
   }
 
   .detail-in {

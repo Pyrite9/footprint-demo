@@ -44,7 +44,7 @@ function NotificationsPage() {
                 <div className="page-head">
                     <div>
                         <h1>알림</h1>
-                        <p>평가 시작, 기여 항목 담당 지정, 완료 보고, 보고서 파트 담당 지정을 알려 줍니다. 알림을 누르면 읽음으로 표시하고 그 화면으로 갑니다.</p>
+                        <p>평가 시작, 기여 항목 담당 지정, 완료 보고, 보고서 파트 담당 지정, 댓글에서 부름을 알려 줍니다. 알림을 누르면 읽음으로 표시하고 그 화면으로 갑니다.</p>
                     </div>
                 </div>
                 <section className="card">

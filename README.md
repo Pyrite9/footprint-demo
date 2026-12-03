@@ -100,7 +100,8 @@ flowchart TB
 | R-1 산출물 업로드·열람 | 10. 산출물, 11. 산출물 상세 |
 | R-3 완료확인 | 11. 산출물 상세와 완료확인, 12. 기여 항목 |
 | R-2 기여 항목 | 12. 기여 항목 |
-| X-12 보고서 파트 배분(X-12-1까지 됨) | 보고서. 화면 설명과 사진은 X-12를 끝낸 뒤 더함 |
+| X-12 보고서 파트 배분(X-12-4까지 됨) | 보고서. 화면 설명과 사진은 X-12를 끝낸 뒤 더함 |
+| X-14 칸반 보드, 댓글, @멘션(X-14-3까지 됨) | 보드, 산출물·기여 항목·보고서의 상세. 화면 설명과 사진은 X-14를 끝낸 뒤 더함 |
 | V-1 조별 기록 열람 | 13. 전체 기록 |
 | R-4 진척 시각화 | 14. 진척 |
 | E-2 동료평가 입력, E-1 근거 패널 | 15. 동료평가와 근거 패널 |
@@ -340,6 +341,7 @@ flowchart TB
 - O-4 백업·복구: `infra/backup`의 스크립트로 DB와 올린 파일을 같은 시점의 묶음으로 백업하고, 빈 환경에만 되살림. 데이터가 있는 곳에는 덮어쓰지 않고 멈춤. `docs/backup-restore.md`
 - O-5 테스트 분리와 보강: 업무 규칙마다 통합 테스트(`backend/src/test`의 `XxxRuleTests`)를 둠. 테스트는 같은 PostgreSQL의 전용 스키마에서 돌아 개발 데이터를 지우지 않음
 - O-6 CI: main·dev push와 PR마다 GitHub Actions(`.github/workflows/ci.yml`)가 백엔드 빌드·테스트, 화면 빌드·lint를 돌림
+- X-15 CD: `main`에 merge 될 때마다 GitHub Actions(`.github/workflows/release.yml`)가 실행 묶음을 만들어 GitHub Release에 붙임. 서버 배포는 없음. 파일만 만들었고 GitHub에서 돌려 보지 않음(2026.12.02)
 - O-7 주인 없는 파일 정리: 업로드 중 데이터베이스 저장이 실패하면 MinIO에 올린 파일을 지움
 - O-8 상태 확인과 로그
   - `GET /actuator/health`를 token 없이 부르면 서버와 데이터베이스가 살아 있는지 `UP`/`DOWN`만 돌려줌. 다른 actuator 주소는 닫혀 있음
@@ -420,6 +422,7 @@ docs/       실행 안내, 구조 그림, ERD, API 명세, Postman 모음, 작�
   screenshots/  README "화면"에 쓰는 화면 사진
 docker-compose.yml  한 번에 실행(백엔드, nginx, infra의 PostgreSQL·MinIO)
 .github/workflows/ci.yml  main·dev push와 PR마다 빌드·테스트·lint를 돌림
+.github/workflows/release.yml  main에 merge 될 때 실행 묶음을 만들어 GitHub Release에 붙임
 TODO.md     남은 일, 완성 범위와 규칙
 ```
 
@@ -442,13 +445,14 @@ TODO.md     남은 일, 완성 범위와 규칙
 |---|---|
 | [`docs/getting-started.md`](docs/getting-started.md) | 실행 방법 세 가지, 켜기 전에 확인할 것, 비밀값 |
 | [`docs/architecture.md`](docs/architecture.md) | 구조 그림. 전체 구조, JWT 흐름, 프론트엔드·백엔드 구조. **코드를 처음 읽는다면 여기부터** |
-| [`docs/erd.md`](docs/erd.md) | 데이터 구조. 엔티티 15개의 연결, 열마다 비고, 제약 |
+| [`docs/erd.md`](docs/erd.md) | 데이터 구조. 엔티티 18개의 연결, 열마다 비고, 제약 |
 | [`docs/api-draft.md`](docs/api-draft.md) | API 명세. 코드보다 이 문서를 먼저 씀 |
 | [`docs/postman/`](docs/postman/) | API를 데모 흐름 순서로 모은 Postman 모음과 쓰는 방법 |
 | [`docs/bundle.md`](docs/bundle.md) | 제출용 실행 묶음을 만들고 USB에 담는 방법 |
 | [`docs/branch-sites.md`](docs/branch-sites.md) | `main`과 `dev` branch의 사이트를 한 PC에서 함께 켜는 방법(배포 환경 분리) |
 | [`docs/tailnet-access.md`](docs/tailnet-access.md) | 개발 서버를 Tailscale 네트워크 안의 다른 기기에서 여는 방법 |
 | [`docs/backup-restore.md`](docs/backup-restore.md) | DB와 올린 파일을 한 묶음으로 백업하고 빈 환경에 되살리는 방법 |
+| [`docs/handover.md`](docs/handover.md) | 인수인계. 한 사람에게 묶여 있는 것, 저장소·구글 로그인을 옮길 때, 의존성 올리기, 넘겨받았는지 확인하는 법 |
 | [`docs/worklog.md`](docs/worklog.md) | 작업 기록. 단위 업무마다 결정과 이유, 초심자가 막힐 곳, 채운 가정 |
 | [`docs/laptop-setup.md`](docs/laptop-setup.md) | 다른 컴퓨터(Arch Linux 노트북)에 이 저장소를 올려 작업하는 설정 |
 | [`backend/README.md`](backend/README.md) | 서버 실행, 테스트, 스키마, 운영 설정, 시작 계정, 구글 로그인 |

@@ -1060,11 +1060,14 @@ function handleCreateReportPart(req, res, loginMember, reportId) {
     return sendError(res, 404, 'NOT_FOUND', '이 조의 조원이 아닙니다. id=' + teamMemberId)
   }
 
+  // 순서 번호(sortOrder)는 이 보고서의 마지막 번호 + 1입니다. 새 파트는 맨 뒤에 붙습니다. 응답에는 담지 않습니다.
+  const lastPart = db.get('reportParts').filter({ reportId }).maxBy('sortOrder').value()
   const part = {
     id: nextId(db, 'reportParts'),
     reportId,
     assigneeId: assignee.id,
     title: title.trim(),
+    sortOrder: lastPart ? lastPart.sortOrder + 1 : 1,
     createdAt: nowLocalDateTime(),
     canceledAt: null,
   }
@@ -1073,14 +1076,55 @@ function handleCreateReportPart(req, res, loginMember, reportId) {
   return res.json(toReportPartResponse(db, part))
 }
 
-// GET /reports/{reportId}/parts: 보고서의 파트를 먼저 등록한 것부터 돌려줍니다. 취소된 파트도 빼지 않습니다.
+// 보고서의 파트를 파트 순서(sortOrder, 같으면 id)대로 가져옵니다. 파트 목록과 순서 바꾸기가 함께 씁니다.
+// lodash의 sortBy는 이름을 여럿 주면 앞의 칸으로 먼저 정렬하고, 같으면 다음 칸으로 정렬합니다.
+function findReportPartsInOrder(db, reportId) {
+  return db.get('reportParts').filter({ reportId }).sortBy(['sortOrder', 'id']).value()
+}
+
+// GET /reports/{reportId}/parts: 보고서의 파트를 파트 순서대로 돌려줍니다. 취소된 파트도 빼지 않습니다.
 function handleGetReportParts(req, res, loginMember, reportId) {
   const db = req.app.db
   const report = findReportOrSendError(db, res, reportId)
   if (!report) return
   const team = db.get('teams').find({ id: report.teamId }).value()
   if (!checkTeamAccess(db, res, team, loginMember)) return
-  const parts = db.get('reportParts').filter({ reportId }).sortBy('id').value()
+  const parts = findReportPartsInOrder(db, reportId)
+  return res.json(parts.map((part) => toReportPartResponse(db, part)))
+}
+
+// PUT /reports/{reportId}/part-order: 조장이 파트 순서를 바꿉니다. 검사 순서는 실제 백엔드와 같습니다.
+function handleUpdateReportPartOrder(req, res, loginMember, reportId) {
+  const db = req.app.db
+  // 1. @NotEmpty 검사입니다. 실제 백엔드처럼 권한 검사보다 먼저입니다.
+  const body = readBodyOrSendError(req, res, { partIds: { list: 'integer' } })
+  if (!body) return
+  const { partIds } = body
+  const errors = []
+  checkNotEmpty(errors, 'partIds', partIds)
+  if (sendIfNotValid(res, errors)) return
+  // 2. 여기부터는 Service의 검사입니다.
+  const report = findReportOrSendError(db, res, reportId)
+  if (!report) return
+  const team = db.get('teams').find({ id: report.teamId }).value()
+  if (!checkLeader(db, res, team, loginMember) || !checkRecording(db, res, team)) return
+
+  // 보낸 번호가 이 보고서의 모든 파트(취소된 것 포함)와 한 번씩 맞아야 합니다. 빠짐, 겹침, 다른 보고서의 파트, 없는 번호를 모두 거절합니다.
+  // 개수가 같고, 겹치지 않고, 모두 이 보고서의 파트이면 한 번씩 맞습니다.
+  const reportPartIds = db.get('reportParts').filter({ reportId }).map('id').value()
+  const sentIds = new Set(partIds)
+  const matches = partIds.length === reportPartIds.length
+    && sentIds.size === partIds.length
+    && partIds.every((id) => reportPartIds.includes(id))
+  if (!matches) {
+    return sendError(res, 400, 'INVALID_INPUT', '파트 번호가 이 보고서의 파트와 맞지 않습니다')
+  }
+
+  // 보낸 순서대로 순서 번호를 1부터 다시 매깁니다.
+  partIds.forEach((id, index) => {
+    db.get('reportParts').find({ id }).assign({ sortOrder: index + 1 }).write()
+  })
+  const parts = findReportPartsInOrder(db, reportId)
   return res.json(parts.map((part) => toReportPartResponse(db, part)))
 }
 
@@ -1100,6 +1144,105 @@ function handleCancelReportPart(req, res, loginMember, partId) {
 
   db.get('reportParts').find({ id: partId }).assign({ canceledAt: nowLocalDateTime() }).write()
   return res.json(toReportPartResponse(db, db.get('reportParts').find({ id: partId }).value()))
+}
+
+// 파트 글의 판 한 건의 모양입니다. 실제 ReportPartVersionResponse와 같습니다.
+function toReportPartVersionResponse(version) {
+  const { id, versionNo, content, createdAt } = version
+  return { id, versionNo, content, createdAt }
+}
+
+// 보고서 파트를 찾습니다. 없으면 404를 보내고 null을 돌려줍니다.
+function findReportPartOrSendError(db, res, partId) {
+  const part = db.get('reportParts').find({ id: partId }).value()
+  if (!part) {
+    sendError(res, 404, 'NOT_FOUND', '보고서 파트가 없습니다. id=' + partId)
+    return null
+  }
+  return part
+}
+
+// POST /report-parts/{partId}/versions: 담당 조원이 파트의 글을 저장합니다. 저장할 때마다 새 판이 됩니다.
+function handleCreateReportPartVersion(req, res, loginMember, partId) {
+  const db = req.app.db
+  // @NotBlank @Size 검사입니다. 실제 백엔드처럼 권한 검사보다 먼저입니다.
+  const body = readBodyOrSendError(req, res, { content: 'string' })
+  if (!body) return
+  const { content } = body
+  const errors = []
+  checkNotBlank(errors, 'content', content)
+  checkMaxLength(errors, 'content', content, 20000)
+  if (sendIfNotValid(res, errors)) return
+  const part = findReportPartOrSendError(db, res, partId)
+  if (!part) return
+  const assignee = db.get('teamMembers').find({ id: part.assigneeId }).value()
+  if (assignee.memberId !== loginMember.id) {
+    return sendError(res, 403, 'FORBIDDEN', '담당 조원만 글을 저장할 수 있습니다')
+  }
+  const report = db.get('reports').find({ id: part.reportId }).value()
+  const team = db.get('teams').find({ id: report.teamId }).value()
+  if (!checkRecording(db, res, team)) return
+  if (part.canceledAt !== null) {
+    return sendError(res, 400, 'INVALID_INPUT', '취소된 파트에는 글을 저장할 수 없습니다')
+  }
+
+  // 판 번호는 이 파트의 마지막 번호 + 1입니다. 처음이면 1입니다.
+  const lastVersion = db.get('reportPartVersions').filter({ partId }).maxBy('versionNo').value()
+  const version = {
+    id: nextId(db, 'reportPartVersions'),
+    partId,
+    versionNo: lastVersion ? lastVersion.versionNo + 1 : 1,
+    // 보낸 그대로 저장합니다. 앞뒤 공백과 줄바꿈을 지우지 않습니다(trim 안 함).
+    content,
+    createdAt: nowLocalDateTime(),
+  }
+  db.get('reportPartVersions').push(version).write()
+  return res.json(toReportPartVersionResponse(version))
+}
+
+// GET /report-parts/{partId}/versions: 파트의 판을 최근에 저장한 것부터 돌려줍니다. 취소된 파트의 판도 돌려줍니다.
+function handleGetReportPartVersions(req, res, loginMember, partId) {
+  const db = req.app.db
+  const part = findReportPartOrSendError(db, res, partId)
+  if (!part) return
+  const report = db.get('reports').find({ id: part.reportId }).value()
+  const team = db.get('teams').find({ id: report.teamId }).value()
+  if (!checkTeamAccess(db, res, team, loginMember)) return
+  const versions = db.get('reportPartVersions').filter({ partId }).sortBy('versionNo').reverse().value()
+  return res.json(versions.map(toReportPartVersionResponse))
+}
+
+// GET /ai/status: AI 기능이 켜져 있는지 돌려줍니다. 실제 AiStatusResponse와 같은 모양입니다.
+// 가짜 API는 LLM 서버가 없어도 화면을 확인할 수 있게 항상 켜져 있다고 답합니다.
+function handleGetAiStatus(req, res) {
+  return res.json({ enabled: true, model: 'mock-llm' })
+}
+
+// POST /report-parts/{partId}/polish: 그 조의 조원이 파트의 최신 판을 AI로 다듬은 글을 받습니다. 아무것도 저장하지 않습니다.
+// 검사 순서는 실제와 같습니다(파트 → 조원 → 취소 → 글). 가짜 API는 늘 켜져 있어서 "꺼짐" 검사는 없습니다.
+function handlePolishReportPart(req, res, loginMember, partId) {
+  const db = req.app.db
+  const part = findReportPartOrSendError(db, res, partId)
+  if (!part) return
+  const report = db.get('reports').find({ id: part.reportId }).value()
+  const team = db.get('teams').find({ id: report.teamId }).value()
+  // 교수도 403입니다. 다듬기는 글을 쓰는 조원을 돕는 기능입니다.
+  if (!checkTeamMember(db, res, team, loginMember)) return
+  if (part.canceledAt !== null) {
+    return sendError(res, 400, 'INVALID_INPUT', '취소된 파트는 다듬을 수 없습니다')
+  }
+  const latest = db.get('reportPartVersions').filter({ partId }).maxBy('versionNo').value()
+  if (!latest) {
+    return sendError(res, 400, 'INVALID_INPUT', '아직 쓴 글이 없습니다')
+  }
+
+  // 가짜 API는 LLM을 부르지 않고 공백만 고칩니다. 줄 끝 공백을 지우고, 두 칸 이상 이어진 공백을 한 칸으로 줄이고, 앞뒤 공백을 지웁니다.
+  // db에는 아무것도 쓰지 않습니다(write 없음).
+  const content = latest.content
+    .replace(/[ \t]+$/gm, '')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+  return res.json({ partId, versionNo: latest.versionNo, content })
 }
 
 // 완료확인 한 건의 모양입니다. 실제 ConfirmationResponse와 같습니다.
@@ -1230,6 +1373,182 @@ function handleGetContributionConfirmations(req, res, loginMember, contributionI
   const team = db.get('teams').find({ id: contribution.teamId }).value()
   if (!checkTeamAccess(db, res, team, loginMember)) return
   return sendConfirmations(db, res, { contributionId })
+}
+
+// ---- 댓글(X-14-2). 산출물, 기여 항목, 보고서 파트에 조원이 다는 댓글입니다. ----
+
+// 댓글 한 건의 모양입니다. 실제 CommentResponse와 같습니다. mentions는 부른 조원을 요청에 넣은 순서대로 담습니다(X-14-3).
+function toCommentResponse(db, comment) {
+  const { id, authorId, content, createdAt, mentionTeamMemberIds } = comment
+  const author = db.get('teamMembers').find({ id: authorId }).value()
+  const member = db.get('members').find({ id: author.memberId }).value()
+  // X-14-3 전에 저장된 댓글 행에는 mentionTeamMemberIds 칸이 없어서 빈 배열로 봅니다.
+  const mentions = (mentionTeamMemberIds ?? []).map((teamMemberId) => {
+    const mentioned = db.get('teamMembers').find({ id: teamMemberId }).value()
+    const mentionedMember = db.get('members').find({ id: mentioned.memberId }).value()
+    return { memberId: mentionedMember.id, name: mentionedMember.name }
+  })
+  return { id, authorMemberId: member.id, authorName: member.name, content, createdAt, mentions }
+}
+
+// 댓글 요청 body를 읽어 content에 @NotBlank @Size(max = 1000) 검사를 합니다. 틀리면 400을 보내고 null을 돌려줍니다.
+// mentionTeamMemberIds는 정수 배열이고, 없거나 null이면 빈 배열로 돌려줍니다(아무도 부르지 않음).
+function readCommentBodyOrSendError(req, res) {
+  const body = readBodyOrSendError(req, res, { content: 'string', mentionTeamMemberIds: { list: 'integer' } })
+  if (!body) return null
+  const { content, mentionTeamMemberIds } = body
+  const errors = []
+  checkNotBlank(errors, 'content', content)
+  checkMaxLength(errors, 'content', content, 1000)
+  // 배열 안의 null은 실제 백엔드의 List<@NotNull Long>처럼 "mentionTeamMemberIds[0]: 값이 없습니다"로 막습니다.
+  const ids = mentionTeamMemberIds ?? []
+  ids.forEach((teamMemberId, index) => checkNotNull(errors, 'mentionTeamMemberIds[' + index + ']', teamMemberId))
+  if (sendIfNotValid(res, errors)) return null
+  return { content, mentionTeamMemberIds: ids }
+}
+
+// 부를 조원을 검사합니다. 실제 백엔드와 같은 순서(두 번 → 이 조의 조원 → 자신)이고, 틀리면 400을 보내고 null을 돌려줍니다.
+// 맞으면 부를 조원의 조 참여 행을 요청 순서대로 돌려줍니다.
+function checkMentionsOrSendError(db, res, team, author, mentionTeamMemberIds) {
+  if (new Set(mentionTeamMemberIds).size !== mentionTeamMemberIds.length) {
+    sendError(res, 400, 'INVALID_INPUT', '같은 조원을 두 번 부를 수 없습니다')
+    return null
+  }
+  const mentioned = mentionTeamMemberIds.map((teamMemberId) => db.get('teamMembers').find({ id: teamMemberId, teamId: team.id }).value())
+  if (mentioned.includes(undefined)) {
+    sendError(res, 400, 'INVALID_INPUT', '이 조의 조원만 부를 수 있습니다')
+    return null
+  }
+  if (mentionTeamMemberIds.includes(author.id)) {
+    sendError(res, 400, 'INVALID_INPUT', '자기 자신은 부를 수 없습니다')
+    return null
+  }
+  return mentioned
+}
+
+// 댓글 행을 저장하고, 부른 조원마다 알림을 저장한 뒤 응답을 보냅니다. target은 { deliverableId }, { contributionId }, { reportPartId } 중 하나입니다.
+// recordText는 알림 문장에 들어갈 기록 이름입니다. 예: 산출물 "설계서.pdf"
+function saveComment(db, res, team, author, mentioned, target, recordText, content) {
+  const comment = {
+    id: nextId(db, 'comments'),
+    authorId: author.id,
+    deliverableId: null,
+    contributionId: null,
+    reportPartId: null,
+    ...target,
+    // 앞뒤 공백은 지우고 저장합니다. 실제 백엔드와 같습니다.
+    content: content.trim(),
+    // 부른 조원의 조 참여 번호입니다. 실제 백엔드는 따로 테이블(record_comment_mention)에 두지만 가짜 API는 댓글 행에 배열로 둡니다.
+    mentionTeamMemberIds: mentioned.map((teamMember) => teamMember.id),
+    createdAt: nowLocalDateTime(),
+  }
+  db.get('comments').push(comment).write()
+  notifyCommentMentioned(db, team, author, mentioned, recordText)
+  return res.json(toCommentResponse(db, comment))
+}
+
+// 대상의 댓글을 먼저 쓴 것부터 보냅니다. 삭제·취소된 기록의 댓글도 빼지 않습니다.
+function sendComments(db, res, target) {
+  const comments = db.get('comments').filter(target).sortBy('id').value()
+  return res.json(comments.map((comment) => toCommentResponse(db, comment)))
+}
+
+// POST /deliverables/{deliverableId}/comments: 그 조의 조원이 기록 단계에서 삭제되지 않은 산출물에 댓글을 답니다.
+function handleCreateDeliverableComment(req, res, loginMember, deliverableId) {
+  const db = req.app.db
+  // 형식 검사가 권한 검사보다 먼저입니다. 실제 백엔드의 @Valid와 같은 순서입니다.
+  const body = readCommentBodyOrSendError(req, res)
+  if (body === null) return
+  const deliverable = db.get('deliverables').find({ id: deliverableId }).value()
+  if (!deliverable) {
+    return sendError(res, 404, 'NOT_FOUND', '산출물이 없습니다. id=' + deliverableId)
+  }
+  const uploader = db.get('teamMembers').find({ id: deliverable.teamMemberId }).value()
+  const team = db.get('teams').find({ id: uploader.teamId }).value()
+  const author = checkTeamMember(db, res, team, loginMember)
+  if (!author || !checkRecording(db, res, team)) return
+  if (deliverable.deletedAt !== null) {
+    return sendError(res, 400, 'INVALID_INPUT', '삭제된 산출물에는 댓글을 달 수 없습니다')
+  }
+  const mentioned = checkMentionsOrSendError(db, res, team, author, body.mentionTeamMemberIds)
+  if (!mentioned) return
+  return saveComment(db, res, team, author, mentioned, { deliverableId }, '산출물 "' + deliverable.fileName + '"', body.content)
+}
+
+// GET /deliverables/{deliverableId}/comments: 산출물의 댓글입니다. 조원과 교수가 모든 단계에서 봅니다.
+function handleGetDeliverableComments(req, res, loginMember, deliverableId) {
+  const db = req.app.db
+  const deliverable = db.get('deliverables').find({ id: deliverableId }).value()
+  if (!deliverable) {
+    return sendError(res, 404, 'NOT_FOUND', '산출물이 없습니다. id=' + deliverableId)
+  }
+  const uploader = db.get('teamMembers').find({ id: deliverable.teamMemberId }).value()
+  const team = db.get('teams').find({ id: uploader.teamId }).value()
+  if (!checkTeamAccess(db, res, team, loginMember)) return
+  return sendComments(db, res, { deliverableId })
+}
+
+// POST /contributions/{contributionId}/comments: 그 조의 조원이 기록 단계에서 취소되지 않은 기여 항목에 댓글을 답니다.
+function handleCreateContributionComment(req, res, loginMember, contributionId) {
+  const db = req.app.db
+  const body = readCommentBodyOrSendError(req, res)
+  if (body === null) return
+  const contribution = db.get('contributions').find({ id: contributionId }).value()
+  if (!contribution) {
+    return sendError(res, 404, 'NOT_FOUND', '기여 항목이 없습니다. id=' + contributionId)
+  }
+  const team = db.get('teams').find({ id: contribution.teamId }).value()
+  const author = checkTeamMember(db, res, team, loginMember)
+  if (!author || !checkRecording(db, res, team)) return
+  if (contribution.canceledAt !== null) {
+    return sendError(res, 400, 'INVALID_INPUT', '취소된 항목에는 댓글을 달 수 없습니다')
+  }
+  const mentioned = checkMentionsOrSendError(db, res, team, author, body.mentionTeamMemberIds)
+  if (!mentioned) return
+  return saveComment(db, res, team, author, mentioned, { contributionId }, '기여 항목 "' + contribution.title + '"', body.content)
+}
+
+// GET /contributions/{contributionId}/comments: 기여 항목의 댓글입니다. 조원과 교수가 모든 단계에서 봅니다.
+function handleGetContributionComments(req, res, loginMember, contributionId) {
+  const db = req.app.db
+  const contribution = db.get('contributions').find({ id: contributionId }).value()
+  if (!contribution) {
+    return sendError(res, 404, 'NOT_FOUND', '기여 항목이 없습니다. id=' + contributionId)
+  }
+  const team = db.get('teams').find({ id: contribution.teamId }).value()
+  if (!checkTeamAccess(db, res, team, loginMember)) return
+  return sendComments(db, res, { contributionId })
+}
+
+// POST /report-parts/{partId}/comments: 그 조의 조원이 기록 단계에서 취소되지 않은 보고서 파트에 댓글을 답니다.
+function handleCreateReportPartComment(req, res, loginMember, partId) {
+  const db = req.app.db
+  const body = readCommentBodyOrSendError(req, res)
+  if (body === null) return
+  const part = findReportPartOrSendError(db, res, partId)
+  if (!part) return
+  const report = db.get('reports').find({ id: part.reportId }).value()
+  const team = db.get('teams').find({ id: report.teamId }).value()
+  const author = checkTeamMember(db, res, team, loginMember)
+  if (!author || !checkRecording(db, res, team)) return
+  if (part.canceledAt !== null) {
+    return sendError(res, 400, 'INVALID_INPUT', '취소된 파트에는 댓글을 달 수 없습니다')
+  }
+  const mentioned = checkMentionsOrSendError(db, res, team, author, body.mentionTeamMemberIds)
+  if (!mentioned) return
+  return saveComment(db, res, team, author, mentioned, { reportPartId: partId },
+    '보고서 "' + report.title + '"의 파트 "' + part.title + '"', body.content)
+}
+
+// GET /report-parts/{partId}/comments: 보고서 파트의 댓글입니다. 조원과 교수가 모든 단계에서 봅니다.
+function handleGetReportPartComments(req, res, loginMember, partId) {
+  const db = req.app.db
+  const part = findReportPartOrSendError(db, res, partId)
+  if (!part) return
+  const report = db.get('reports').find({ id: part.reportId }).value()
+  const team = db.get('teams').find({ id: report.teamId }).value()
+  if (!checkTeamAccess(db, res, team, loginMember)) return
+  return sendComments(db, res, { reportPartId: partId })
 }
 
 // 동료평가 6개 항목의 이름입니다. 실제 EvaluationSubmitRequest.Item의 점수 필드와 같습니다.
@@ -1428,12 +1747,33 @@ function handleGetEvidence(req, res, loginMember, teamId, teamMemberId) {
   const confirmations = db.get('confirmations').sortBy('id').reverse().value()
   const received = confirmations.filter((confirmation) => myDeliverableIds.includes(confirmation.deliverableId) || myContributionIds.includes(confirmation.contributionId))
   const given = confirmations.filter((confirmation) => confirmation.confirmerId === teamMemberId)
+  const reportParts = db.get('reportParts').filter({ assigneeId: teamMemberId }).sortBy('id').reverse().value()
   return res.json({
     deliverables: deliverables.map((deliverable) => toDeliverableResponse(db, deliverable)),
     contributions: contributions.map((contribution) => toContributionResponse(db, contribution)),
     receivedConfirmations: received.map((confirmation) => toEvidenceConfirmationResponse(db, confirmation)),
     givenConfirmations: given.map((confirmation) => toEvidenceConfirmationResponse(db, confirmation)),
+    reportParts: reportParts.map((part) => toEvidenceReportPartResponse(db, part)),
   })
+}
+
+// 근거 패널의 보고서 파트 한 건입니다. 실제 EvidenceReportPartResponse와 같습니다.
+// 파트 목록의 한 줄에 보고서 번호와 제목, 판의 번호와 저장 시각(최근 판부터)을 더합니다. 판의 글(content)은 담지 않습니다.
+function toEvidenceReportPartResponse(db, part) {
+  const { id, title, assigneeMemberId, assigneeName, createdAt, canceledAt } = toReportPartResponse(db, part)
+  const report = db.get('reports').find({ id: part.reportId }).value()
+  const versions = db.get('reportPartVersions').filter({ partId: part.id }).sortBy('versionNo').reverse().value()
+  return {
+    id,
+    reportId: report.id,
+    reportTitle: report.title,
+    title,
+    assigneeMemberId,
+    assigneeName,
+    createdAt,
+    canceledAt,
+    versions: versions.map((version) => ({ id: version.id, versionNo: version.versionNo, createdAt: version.createdAt })),
+  }
 }
 
 // 기록 열람의 한 줄을 만듭니다. 실제 RecordResponse와 같은 모양이고 값이 없는 칸은 null입니다.
@@ -1450,6 +1790,9 @@ function toRecordRow(type, occurredAt, values) {
     previousRoleName: null,
     deliverableId: null,
     contributionId: null,
+    reportId: null,
+    reportPartId: null,
+    reportTitle: null,
     ...values,
   }
 }
@@ -1491,6 +1834,33 @@ function toContributionRecordRows(db, contribution) {
   if (contribution.canceledAt !== null) rows.push(toRecordRow('CONTRIBUTION_CANCELED', contribution.canceledAt, values))
   if (contribution.reportedAt !== null) rows.push(toRecordRow('CONTRIBUTION_REPORTED', contribution.reportedAt, values))
   rows.push(toRecordRow('CONTRIBUTION_CREATED', contribution.createdAt, values))
+  return rows
+}
+
+// 한 조의 보고서 줄입니다. 실제 RecordResponse처럼 조 전체에서 파트 취소 → 파트 글 저장(최근 판부터) → 파트 등록 → 보고서 등록 순으로 넣습니다. 각 종류 안에서는 최근 것부터입니다.
+// 보고서 등록은 누가 했는지 저장하지 않아서 조원 칸이 비어 있습니다. 파트의 등록과 취소는 조장이 하지만 같은 이유로 담당 조원을 담습니다.
+function toReportRecordRows(db, teamId) {
+  const reports = db.get('reports').filter({ teamId }).sortBy('id').reverse().value()
+  const reportIds = reports.map((report) => report.id)
+  const parts = db.get('reportParts').sortBy('id').reverse().value().filter((part) => reportIds.includes(part.reportId))
+  const partIds = parts.map((part) => part.id)
+  const versions = db.get('reportPartVersions').sortBy('id').reverse().value().filter((version) => partIds.includes(version.partId))
+  // 파트 한 건의 줄 칸입니다. 담당 조원, 파트 제목, 보고서 번호와 제목, 파트 번호를 담습니다.
+  const partValuesOf = (part) => {
+    const report = reports.find((item) => item.id === part.reportId)
+    return { ...memberCellsOf(db, part.assigneeId), title: part.title, reportId: report.id, reportPartId: part.id, reportTitle: report.title }
+  }
+  const rows = []
+  parts
+    .filter((part) => part.canceledAt !== null)
+    .forEach((part) => rows.push(toRecordRow('REPORT_PART_CANCELED', part.canceledAt, partValuesOf(part))))
+  // 판 번호와 글은 줄에 담지 않습니다. 판마다 한 줄이고, id가 클수록 나중에 저장한 판입니다.
+  versions.forEach((version) => {
+    const part = parts.find((item) => item.id === version.partId)
+    rows.push(toRecordRow('REPORT_PART_VERSION_SAVED', version.createdAt, partValuesOf(part)))
+  })
+  parts.forEach((part) => rows.push(toRecordRow('REPORT_PART_CREATED', part.createdAt, partValuesOf(part))))
+  reports.forEach((report) => rows.push(toRecordRow('REPORT_CREATED', report.createdAt, { title: report.title, reportId: report.id, reportTitle: report.title })))
   return rows
 }
 
@@ -1549,6 +1919,7 @@ function handleGetRecords(req, res, loginMember, teamId) {
   newestFirst('contributions')
     .filter((contribution) => contribution.teamId === teamId)
     .forEach((contribution) => rows.push(...toContributionRecordRows(db, contribution)))
+  rows.push(...toReportRecordRows(db, teamId))
   newestFirst('deliverables')
     .filter((deliverable) => teamMemberIds.includes(deliverable.teamMemberId))
     .forEach((deliverable) => rows.push(...toDeliverableRecordRows(db, deliverable)))
@@ -1692,6 +2063,13 @@ function notifyReportPartAssigned(db, report, part, leaderMemberId) {
     notificationPrefixOf(db, team) + '보고서 "' + report.title + '"의 파트 "' + part.title + '" 담당이 되었습니다.', team.id)
 }
 
+// 댓글에서 부른 조원마다 알림을 저장합니다(X-14-3). 댓글의 글은 담지 않습니다. recordText는 예: 기여 항목 "회의록 정리"
+function notifyCommentMentioned(db, team, author, mentioned, recordText) {
+  const authorMember = db.get('members').find({ id: author.memberId }).value()
+  const message = notificationPrefixOf(db, team) + authorMember.name + ' 님이 ' + recordText + '의 댓글에서 불렀습니다.'
+  mentioned.forEach((teamMember) => saveNotification(db, teamMember.memberId, 'COMMENT_MENTIONED', message, team.id))
+}
+
 // 완료 보고된 항목의 조에서 보고한 조원을 뺀 조원 전원(조장 포함)에게 알림을 저장합니다. 보고 메모는 담지 않습니다.
 function notifyContributionReported(db, contribution) {
   const team = db.get('teams').find({ id: contribution.teamId }).value()
@@ -1778,6 +2156,9 @@ function handleRequest(req, res, next) {
   }
   if (req.method === 'GET' && req.path === '/notifications') {
     return handleGetNotifications(req, res, loginMember)
+  }
+  if (req.method === 'GET' && req.path === '/ai/status') {
+    return handleGetAiStatus(req, res)
   }
 
   const readNotificationIdText = matchId(/^\/notifications\/([^/]+)\/read$/, req.path)
@@ -1919,11 +2300,33 @@ function handleRequest(req, res, next) {
     return handleGetReportParts(req, res, loginMember, reportId)
   }
 
+  const reportPartOrderIdText = matchId(/^\/reports\/([^/]+)\/part-order$/, req.path)
+  if (req.method === 'PUT' && reportPartOrderIdText !== null) {
+    const reportId = parseIdOrSendError(res, 'reportId', reportPartOrderIdText)
+    if (reportId === null) return
+    return handleUpdateReportPartOrder(req, res, loginMember, reportId)
+  }
+
   const reportPartCancelIdText = matchId(/^\/report-parts\/([^/]+)\/cancel$/, req.path)
   if (req.method === 'POST' && reportPartCancelIdText !== null) {
     const partId = parseIdOrSendError(res, 'partId', reportPartCancelIdText)
     if (partId === null) return
     return handleCancelReportPart(req, res, loginMember, partId)
+  }
+
+  const reportPartVersionsIdText = matchId(/^\/report-parts\/([^/]+)\/versions$/, req.path)
+  if ((req.method === 'GET' || req.method === 'POST') && reportPartVersionsIdText !== null) {
+    const partId = parseIdOrSendError(res, 'partId', reportPartVersionsIdText)
+    if (partId === null) return
+    if (req.method === 'POST') return handleCreateReportPartVersion(req, res, loginMember, partId)
+    return handleGetReportPartVersions(req, res, loginMember, partId)
+  }
+
+  const reportPartPolishIdText = matchId(/^\/report-parts\/([^/]+)\/polish$/, req.path)
+  if (req.method === 'POST' && reportPartPolishIdText !== null) {
+    const partId = parseIdOrSendError(res, 'partId', reportPartPolishIdText)
+    if (partId === null) return
+    return handlePolishReportPart(req, res, loginMember, partId)
   }
 
   const deliverableConfirmationsIdText = matchId(/^\/deliverables\/([^/]+)\/confirmations$/, req.path)
@@ -1944,6 +2347,30 @@ function handleRequest(req, res, next) {
       return handleConfirmContribution(req, res, loginMember, contributionId)
     }
     return handleGetContributionConfirmations(req, res, loginMember, contributionId)
+  }
+
+  const deliverableCommentsIdText = matchId(/^\/deliverables\/([^/]+)\/comments$/, req.path)
+  if ((req.method === 'GET' || req.method === 'POST') && deliverableCommentsIdText !== null) {
+    const deliverableId = parseIdOrSendError(res, 'deliverableId', deliverableCommentsIdText)
+    if (deliverableId === null) return
+    if (req.method === 'POST') return handleCreateDeliverableComment(req, res, loginMember, deliverableId)
+    return handleGetDeliverableComments(req, res, loginMember, deliverableId)
+  }
+
+  const contributionCommentsIdText = matchId(/^\/contributions\/([^/]+)\/comments$/, req.path)
+  if ((req.method === 'GET' || req.method === 'POST') && contributionCommentsIdText !== null) {
+    const contributionId = parseIdOrSendError(res, 'contributionId', contributionCommentsIdText)
+    if (contributionId === null) return
+    if (req.method === 'POST') return handleCreateContributionComment(req, res, loginMember, contributionId)
+    return handleGetContributionComments(req, res, loginMember, contributionId)
+  }
+
+  const reportPartCommentsIdText = matchId(/^\/report-parts\/([^/]+)\/comments$/, req.path)
+  if ((req.method === 'GET' || req.method === 'POST') && reportPartCommentsIdText !== null) {
+    const partId = parseIdOrSendError(res, 'partId', reportPartCommentsIdText)
+    if (partId === null) return
+    if (req.method === 'POST') return handleCreateReportPartComment(req, res, loginMember, partId)
+    return handleGetReportPartComments(req, res, loginMember, partId)
   }
 
   const cancelConfirmationIdText = matchId(/^\/confirmations\/([^/]+)\/cancel$/, req.path)

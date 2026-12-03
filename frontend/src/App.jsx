@@ -3,6 +3,7 @@ import RequireLogin from './components/RequireLogin'
 import AppLayout from './pages/AppLayout'
 import AssignmentCreatePage from './pages/AssignmentCreatePage'
 import AssignmentDetailPage from './pages/AssignmentDetailPage'
+import BoardPage from './pages/BoardPage'
 import ContributionsPage from './pages/ContributionsPage'
 import DeliverablesPage from './pages/DeliverablesPage'
 import EvaluationPage from './pages/EvaluationPage'
@@ -47,6 +48,7 @@ function App() {
                             <Route path="/teams/:teamId/deliverables" element={<DeliverablesPage />} />
                             <Route path="/teams/:teamId/contributions" element={<ContributionsPage />} />
                             <Route path="/teams/:teamId/reports" element={<ReportsPage />} />
+                            <Route path="/teams/:teamId/board" element={<BoardPage />} />
                             <Route path="/teams/:teamId/records" element={<RecordsPage />} />
                             <Route path="/teams/:teamId/progress" element={<ProgressPage />} />
                             <Route path="/teams/:teamId/evaluation" element={<EvaluationPage />} />

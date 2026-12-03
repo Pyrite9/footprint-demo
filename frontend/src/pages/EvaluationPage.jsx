@@ -5,6 +5,7 @@ import { getContributionConfirmations, getDeliverableConfirmations } from '../ap
 import { downloadDeliverable, getDeliverables } from '../api/deliverables'
 import { getMyEvaluationDrafts, getMyEvaluationStatus, saveEvaluationDrafts, submitEvaluations } from '../api/evaluations'
 import { getMemberEvidence } from '../api/evidence'
+import { getReportPartVersions } from '../api/reports'
 import { getTeam, getTeamMembers } from '../api/teams'
 import EvaluationNotice from '../components/EvaluationNotice'
 import EvaluationReview from '../components/EvaluationReview'
@@ -46,9 +47,13 @@ function EvaluationPage() {
     const [evidenceOpen, setEvidenceOpen] = useState(() => window.matchMedia('(min-width: 1261px)').matches)
     const [evidence, setEvidence] = useState(null)
     const [evidenceError, setEvidenceError] = useState(null)
-    // 근거 패널에서 연 기록입니다. 모양: { type: 'deliverable' 또는 'contribution', record: 기록 }. 열지 않았으면 null입니다.
+    // 근거 패널에서 연 기록입니다. 모양: { type: 'deliverable', 'contribution', 'reportPart' 중 하나, record: 기록 }. 열지 않았으면 null입니다.
     const [selectedRecord, setSelectedRecord] = useState(null)
     const [recordConfirmations, setRecordConfirmations] = useState([])
+    // 근거 패널에서 연 보고서 파트의 판 목록입니다. 불러오는 중이면 null입니다.
+    const [partVersions, setPartVersions] = useState(null)
+    // 그 파트에서 고른 판의 번호입니다. 고르지 않았으면 null이고 최신 판을 보여 줍니다.
+    const [viewedVersionId, setViewedVersionId] = useState(null)
     const [downloading, setDownloading] = useState(false)
 
     // 아래 값들은 근거를 불러오는 useEffect에도 쓰여서 "불러오는 중" return보다 위에서 계산합니다. 불러오기 전에는 team과 status가 null입니다.
@@ -97,14 +102,31 @@ function EvaluationPage() {
         }
     }, [teamId, evidenceTargetId])
 
-    // 근거 패널에서 기록을 열면 그 기록의 완료확인 이력을 불러옵니다.
+    // 근거 패널에서 산출물이나 기여 항목을 열면 그 기록의 완료확인 이력을 불러옵니다. 보고서 파트에는 완료확인이 없습니다.
     useEffect(() => {
-        if (selectedRecord === null) return undefined
+        if (selectedRecord === null || selectedRecord.type === 'reportPart') return undefined
         let ignore = false
         const loadConfirmations = selectedRecord.type === 'deliverable' ? getDeliverableConfirmations : getContributionConfirmations
         loadConfirmations(selectedRecord.record.id)
             .then((data) => {
                 if (!ignore) setRecordConfirmations(data)
+            })
+            .catch((err) => {
+                if (!ignore) setActionError(err.message)
+            })
+        return () => {
+            ignore = true
+        }
+    }, [selectedRecord])
+
+    // 근거 패널에서 보고서 파트를 열면 그 파트의 판(글 포함)을 불러옵니다.
+    useEffect(() => {
+        if (selectedRecord === null || selectedRecord.type !== 'reportPart') return undefined
+        // 다른 파트를 빠르게 누르면 늦게 온 옛 응답이 판을 덮어쓸 수 있습니다. 파트가 바뀌면 이전 요청의 결과를 버립니다.
+        let ignore = false
+        getReportPartVersions(selectedRecord.record.id)
+            .then((data) => {
+                if (!ignore) setPartVersions(data)
             })
             .catch((err) => {
                 if (!ignore) setActionError(err.message)
@@ -128,10 +150,12 @@ function EvaluationPage() {
         setSelectedRecord(null)
     }
 
-    // 근거 패널에서 기록 하나를 엽니다. 다른 기록의 이력은 지웁니다.
+    // 근거 패널에서 기록 하나를 엽니다. 다른 기록의 이력과 판은 지웁니다.
     function handleSelectRecord(type, record) {
         setActionError(null)
         setRecordConfirmations([])
+        setPartVersions(null)
+        setViewedVersionId(null)
         setSelectedRecord({ type, record })
     }
 
@@ -278,6 +302,8 @@ function EvaluationPage() {
                         teamDeliverables={teamDeliverables}
                         selectedRecord={selectedRecord}
                         recordConfirmations={recordConfirmations}
+                        partVersions={partVersions}
+                        viewedVersionId={viewedVersionId}
                         currentMemberId={me.id}
                         isMember
                         onClose={handleCloseEvidence}
@@ -285,6 +311,7 @@ function EvaluationPage() {
                         onBack={() => setSelectedRecord(null)}
                         onDownload={handleDownload}
                         downloading={downloading}
+                        onViewVersion={setViewedVersionId}
                     />
                 )}
             </div>

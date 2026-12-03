@@ -99,6 +99,18 @@
 - commit 하지 않은 변경이 있으면 `VERSION.txt`의 commit 줄에 "(commit 하지 않은 변경 포함)"이 붙음. 제출용 묶음은 commit 한 뒤에 만듦
 - macOS·Linux용 만들기 스크립트(bash)는 두지 않음. 묶음은 관리자 Windows PC에서 한 번 만들고, 같은 일을 두 벌로 고치는 비용이 큼. PowerShell 7(`pwsh`)에서 돌 수 있게 썼으나 실제로 돌려 보지 않음
 
+## GitHub Release로 만들기 (X-15, 2026.12.02)
+
+- `main`에 merge 될 때마다 GitHub Actions(`.github/workflows/release.yml`)가 묶음을 만들어 GitHub Release에 붙임. 서버에 배포하지는 않음
+- 하는 일: Ubuntu runner의 `pwsh`로 `make-bundle.ps1 -NoCache`를 실행 → 묶음 폴더를 `footprint-demo-<버전>.zip`으로 묶음 → tag `v<버전>`과 Release를 만들고 zip과 `.sha256` 파일을 붙임
+- 버전은 `날짜-실행 번호`(예: `2026.12.11-7`). 날짜는 한국 시간. 묶음 안의 `VERSION.txt`와 이미지 tag에도 같은 값이 들어감
+- 받는 사람: Release에서 zip을 받아 풀고 그 폴더의 `README.md`대로 켬. zip이 온전한지는 `.sha256` 파일의 값과 견줌
+- Actions 화면에서 "Run workflow"로 직접 실행할 수도 있음. `main`에서만 돎
+- 테스트는 이 workflow에서 돌리지 않음. `main`에는 PR로만 넣고 PR에서 CI(`ci.yml`)가 통과해야 함. `main` branch 보호가 꺼져 있으면 테스트가 깨진 코드로도 Release가 만들어짐(`docs/handover.md` "branch 보호")
+- 이 저장소는 public이라 Release의 zip도 누구나 받음. 묶음에는 비밀값이 없음(첫 start가 받는 PC에서 만듦). 시연용 시작 계정은 저장소에 이미 공개된 것임
+- **아직 GitHub에서 돌려 보지 않음**(2026.12.02 파일만 만듦). 처음 `main`에 들어갈 때 확인할 것: Linux의 `pwsh`에서 `make-bundle.ps1`이 끝까지 도는지, `docker save --platform`이 runner의 Docker에서 되는지, zip 크기가 Release 파일 상한(2GB) 아래인지(관리자 PC에서 만든 묶음 폴더는 약 500MB), zip을 풀어 start가 되는지
+- 제출용 USB 묶음은 지금처럼 관리자 PC에서 만들어도 됨. 두 방법은 같은 스크립트를 씀
+
 ## USB에 담기
 
 - 쓰기 전에 USB가 맞는지 확인함(이름, 파일시스템, 용량)
