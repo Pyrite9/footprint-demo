@@ -109,7 +109,9 @@
 - 테스트는 이 workflow에서 돌리지 않음. `main`에는 PR로만 넣고 PR에서 CI(`ci.yml`)가 통과해야 함. `main` branch 보호가 꺼져 있으면 테스트가 깨진 코드로도 Release가 만들어짐(`docs/handover.md` "branch 보호")
 - 이 저장소는 public이라 Release의 zip도 누구나 받음. 묶음에는 비밀값이 없음(첫 start가 받는 PC에서 만듦). 시연용 시작 계정은 저장소에 이미 공개된 것임
 - **GitHub에서 처음 돎(2026.12.03)**. `main`에 들어간 첫 실행에서 여섯 단계가 모두 성공하고 Release `v2026.12.03-1`이 만들어짐. 확인된 것: Linux의 `pwsh`에서 `make-bundle.ps1`이 끝까지 돎, runner의 Docker에서 `docker save --platform`이 됨, zip이 약 505MB로 Release 파일 상한(2GB) 아래임
-- **아직 확인하지 않은 것**: Release의 zip을 받아 풀어서 start가 되는지. Ubuntu runner에서 만든 묶음을 Windows에서 켜 본 적이 없음
+- **Release의 zip을 받아 Windows에서 켬(2026.12.03)**. 확인된 것: zip의 SHA-256이 `.sha256` 파일과 같음, 묶음 안 `SHA256SUMS.txt`가 모두 맞음, `start.ps1`이 이미지 6개를 넣고 컨테이너 5개를 healthy로 켬, 이전 묶음의 데이터(volume)에 Flyway가 migration 6개를 적용해 V9로 올림, `http://localhost`가 302로 https로 감, 시작 계정 로그인과 조회가 되고 refresh token cookie에 `Secure`·`HttpOnly`·`SameSite=Strict`가 붙음, 백엔드 컨테이너에서 `host.docker.internal:11434`의 Ollama가 닿음
+- 그때 쓴 방법: 이 PC에 이전 묶음의 volume이 있어서 이전 묶음 폴더의 `.env`와 `certs`를 새 폴더로 복사한 뒤 켬. **새 Release로 바꿀 때는 이렇게 `.env`와 `certs`를 옮겨야 함**(없으면 start가 멈춤. 아래 "4절 \"배포할 때 반드시 할 것\"을 묶음에서 처리한 방법"의 비밀값)
+- **아직 확인하지 않은 것**: `https://localhost`를 브라우저로 열어 화면에서 로그인하는 것(확인한 PC는 mkcert 로컬 인증 기관이 Windows 신뢰 목록에 없어서 인증서 경고가 남. Release와 무관함), 묶음 안에서 AI 문체·맞춤법 정리를 끝까지 부르는 것(Ollama가 닿는 것까지만 봄), `.env`와 인증서를 새로 만드는 처음 켜기를 Release의 zip으로 하는 것, macOS·Linux에서 켜는 것
 - 제출용 USB 묶음은 지금처럼 관리자 PC에서 만들어도 됨. 두 방법은 같은 스크립트를 씀
 
 ## USB에 담기
