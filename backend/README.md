@@ -81,7 +81,8 @@ Java 21, Spring Boot 3.5.16. `../footprint-study/example/backend`를 복사해�
 - 테스트는 `src/test/resources/application-test.yml`의 설정으로 돌아감. 데이터베이스는 `footprint_test` 스키마, 파일은 `footprint-test` 버킷을 씀
 - 테스트의 Spring context가 뜰 때마다 `footprint_test` 스키마를 비우고 migration을 처음부터 다시 돌림(`TestFlywayConfig`). 그래서 migration이 Entity와 어긋나면 빌드가 깨짐
 - **빌드해도 개발 데이터(`public` 스키마, `footprint` 버킷)는 지워지지 않음.** 빌드할 때마다 시험 버킷에 작은 시험 파일과 시작 데이터 파일이 쌓임
-- 규칙 테스트는 시작 데이터로 실제 요청을 보냄: `SchemaRuleTests`(스키마와 부분 unique 인덱스, 시작 데이터 한 번만), `AccessRuleTests`(접근 범위), `TeamRuleTests`(과제·초대·합류·역할 지정), `RoleChangeRuleTests`(역할 변경·이력), `LeaderChangeRuleTests`(조장 교체·이력), `DeliverableRuleTests`(업로드), `DeliverableDeleteRuleTests`(삭제), `DeliverableOrphanFileTests`(주인 없는 파일 정리), `ContributionRuleTests`(기여 항목), `ConfirmationRuleTests`(완료확인), `EvaluationRuleTests`(동료평가), `EvaluationDraftRuleTests`(평가 임시 저장), `EvidenceRuleTests`(근거 패널), `RecordRuleTests`(기록 열람), `EvaluationResultRuleTests`(평가 결과), `PhaseRuleTests`(과제 단계), `NotificationRuleTests`(알림), `RefreshTokenRuleTests`(refresh token 발급·교체·묶음·만료·로그아웃·만료 행 정리), `RefreshTokenReuseRuleTests`(재사용 감지. 실제 commit을 보려고 이 클래스만 `@Transactional`이 없음), `JoinPreviewRuleTests`(합류 전 미리보기), `DevelopmentSettingsRuleTests`(환경 변수 없이 켠 개발 설정), `ProductionSettingsRuleTests`(운영 설정), `HealthRuleTests`(상태 확인)
+- 규칙 테스트는 시작 데이터로 실제 요청을 보냄: `SchemaRuleTests`(스키마와 부분 unique 인덱스, 시작 데이터 한 번만), `AccessRuleTests`(접근 범위), `TeamRuleTests`(과제·초대·합류·역할 지정), `RoleChangeRuleTests`(역할 변경·이력), `LeaderChangeRuleTests`(조장 교체·이력), `DeliverableRuleTests`(업로드), `DeliverableDeleteRuleTests`(삭제), `DeliverableOrphanFileTests`(주인 없는 파일 정리), `ContributionRuleTests`(기여 항목), `ReportRuleTests`(보고서와 파트 배분, 파트 글쓰기와 판, 파트 순서 바꾸기), `ConfirmationRuleTests`(완료확인), `CommentRuleTests`(기록별 댓글과 대상 하나 check 제약, 댓글에서 조원 부르기와 알림), `EvaluationRuleTests`(동료평가), `EvaluationDraftRuleTests`(평가 임시 저장), `EvidenceRuleTests`(근거 패널. 맡은 보고서 파트와 판 포함), `RecordRuleTests`(기록 열람. 보고서·파트·판 줄 포함), `EvaluationResultRuleTests`(평가 결과), `PhaseRuleTests`(과제 단계), `NotificationRuleTests`(알림), `RefreshTokenRuleTests`(refresh token 발급·교체·묶음·만료·로그아웃·만료 행 정리), `RefreshTokenReuseRuleTests`(재사용 감지. 실제 commit을 보려고 이 클래스만 `@Transactional`이 없음), `JoinPreviewRuleTests`(합류 전 미리보기), `DevelopmentSettingsRuleTests`(환경 변수 없이 켠 개발 설정), `ProductionSettingsRuleTests`(운영 설정), `HealthRuleTests`(상태 확인), `PolishRuleTests`(AI 문체·맞춤법 정리. LLM은 Mockito 대역으로 바꿈)
+- `LlmClientTests`는 Spring context와 데이터베이스 없이 돎. JDK의 작은 HTTP 서버로 가짜 `/chat/completions`를 띄워 요청 모양과 응답 읽기를 확인함. 실제 LLM은 부르지 않음
 - `ProductionSettingsRuleTests`만 `footprint_prod_test` 스키마를 씀. 운영 설정은 시작 데이터를 넣지 않아서, `footprint_test`를 같이 쓰면 이 테스트가 그 스키마를 비울 때 다른 테스트의 시작 데이터가 사라짐
 - 테스트가 끝나면 데이터베이스 변경을 되돌림(`@Transactional`). 그래서 어떤 순서로 돌아도 시작 데이터가 그대로임
 - 실행 로그의 `Using generated security password: ...`는 Spring Security가 기본으로 만드는 계정. 이 프로젝트는 쓰지 않으므로 무시할 것
@@ -91,7 +92,7 @@ Java 21, Spring Boot 3.5.16. `../footprint-study/example/backend`를 복사해�
 테이블은 Hibernate가 아니라 `src/main/resources/db/migration`의 SQL 파일이 만듦(O-1, 2026.11.12). Hibernate는 `ddl-auto: validate`로 Entity와 테이블이 맞는지 확인만 함
 
 - 서버가 켜질 때 Flyway가 아직 적용하지 않은 파일만 번호 순서로 실행하고, 실행한 파일을 `flyway_schema_history` 테이블에 적음. 그래서 **서버를 다시 켜도 기록이 지워지지 않음**
-- 지금 파일: `V1__create_tables.sql`(엔티티 12개의 테이블), `V2__add_partial_unique_indexes.sql`(유효한 완료확인 하나, 조장 한 명)
+- 지금 파일: `V1__create_tables.sql`(엔티티 12개의 테이블), `V2__add_partial_unique_indexes.sql`(유효한 완료확인 하나, 조장 한 명), `V3__create_refresh_token.sql`(refresh token, 인증-2), `V4__add_refresh_token_family.sql`(묶음과 쓴 시각, 인증-3), `V5__create_report_tables.sql`(보고서와 파트, 알림 종류 하나 더함, X-12-1), `V6__create_report_part_version.sql`(파트 글의 판, X-12-2), `V7__add_report_part_sort_order.sql`(파트 순서 번호, 기존 파트는 등록 순서로 채움, X-12-3), `V8__create_record_comment.sql`(기록별 댓글, 세 대상 중 하나만 값인 check 제약, X-14-2), `V9__add_comment_mention.sql`(댓글에서 부른 조원, 알림 종류 하나 더함, X-14-3)
 - Entity와 테이블이 맞지 않으면 서버가 켜지지 않음. 예: `Schema-validation: missing column [privacy_consented_at] in table [member]`
 
 ### Entity에 칸을 더하거나 바꿀 때
@@ -160,6 +161,30 @@ Found non-empty schema(s) "public" but no schema history table. Use baseline() o
 | `PROFESSOR_EMAILS` | 교수로 쓸 학교 이메일(쉼표로 구분) | 비면 막음. 운영 설정에는 시작 계정과 이메일 로그인이 없어서 교수가 될 다른 길이 없음 |
 
 그대로 두어도 되는 환경 변수(기본값이 개발과 같음): `CORS_ALLOWED_ORIGINS`(기본 `http://localhost:5173`. 화면 주소가 다르면 바꿈, 여러 개면 쉼표), `GOOGLE_CLIENT_ID`, `GOOGLE_ALLOWED_DOMAINS`, `POSTGRES_HOST`·`POSTGRES_PORT`·`POSTGRES_DB`·`POSTGRES_USER`, `MINIO_ROOT_USER`, `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `JWT_EXPIRATION_MINUTES`(access token 수명, 기본 10분), `REFRESH_TOKEN_HOURS`(refresh token 수명, 기본 24시간)
+
+AI 문체·맞춤법 정리(X-11)의 환경 변수. 개발 설정과 운영 설정이 같음. 비어 있으면 AI 기능만 꺼지고 서버는 그대로 켜짐. API key는 없음(같은 컴퓨터나 내부망의 로컬 LLM)
+
+| 환경 변수 | 무엇 | 기본값 |
+|---|---|---|
+| `LLM_BASE_URL` | LLM 서버의 OpenAI 호환 주소. 서버가 뒤에 `/chat/completions`를 붙여 부름. 예: `http://localhost:11434/v1`(Ollama) | 비어 있음(꺼짐) |
+| `LLM_MODEL` | LLM 서버에 받아 두거나 만들어 둔 모델 이름. 예: `footprint-gemma`(아래 "AI 문체·맞춤법 정리 켜기") | 비어 있음(꺼짐) |
+| `LLM_TIMEOUT_SECONDS` | LLM의 답을 기다리는 상한(초). 넘으면 500 `SERVER_ERROR` | `180` |
+| `LLM_REASONING_EFFORT` | 요청에 싣는 `reasoning_effort` 값. `none`은 모델의 생각 과정(thinking)을 끔. 이 칸을 모르는 LLM 서버가 요청을 거부하면 빈 값으로 둠(그때는 요청에 넣지 않음) | `none` |
+
+- 두 값(`LLM_BASE_URL`, `LLM_MODEL`)이 모두 채워져 있어야 켜짐. LLM 서버가 실제로 켜져 있는지는 보지 않음. 켜 두고 LLM 서버가 꺼져 있으면 다듬기 요청이 500임
+- 서버를 docker 안에서 켜고 LLM을 내 컴퓨터에서 켰으면 `localhost`는 컨테이너 자신을 가리킴. 주소를 `http://host.docker.internal:11434/v1`처럼 바꿔야 함
+
+AI 문체·맞춤법 정리 켜기(Ollama와 `gemma4:12b`. 2026.12.02 관리자 결정, GPU 메모리 16GB인 컴퓨터에서 확인함)
+
+1. Ollama를 설치함(ollama.com). 설치하면 `http://localhost:11434`에서 켜져 있음
+2. 바탕 모델을 받음(약 8GB): `ollama pull gemma4:12b`
+3. 문맥 길이를 넓힌 모델을 만듦(저장소 맨 위에서. 새로 내려받지 않음): `ollama create footprint-gemma -f infra/llm/Modelfile`
+4. 백엔드를 켤 때 환경 변수 둘을 줌: `LLM_BASE_URL=http://localhost:11434/v1`, `LLM_MODEL=footprint-gemma`
+
+- 3번을 건너뛰고 `LLM_MODEL=gemma4:12b`로 써도 짧은 글은 됨. Ollama의 기본 문맥 길이가 4096 token이라 긴 파트는 Ollama가 HTTP 400으로 거부하고 화면에는 500 `AI가 응답하지 않았습니다`가 나옴. `infra/llm/Modelfile`이 32768로 넓힘
+- 확인한 시간(RTX 5080 16GB): 짧은 파트(약 400자) 3초, 20000자 파트 63초. 모델을 처음 올릴 때는 더 걸림. GPU 메모리는 20000자에서 약 14GB를 씀
+- `gemma4:12b`는 생각 과정을 쓰는 모델임. `LLM_REASONING_EFFORT=none`(기본값)이 그것을 끔. 켜 두면 같은 400자 글에 14초가 넘게 걸림
+- GPU가 없거나 메모리가 작은 컴퓨터에서는 느리거나 올라가지 않음. 그때는 `LLM_MODEL`을 비워 AI 기능만 끔
 
 운영 설정에서 기본값이 달라지는 환경 변수: `REFRESH_COOKIE_SECURE`(개발 `false`, 운영 `true`). `true`면 refresh token cookie가 https 요청에만 실림. 저장소 맨 위 `docker-compose.yml`은 http(`localhost:5173`)라 `false`로 넣음. 제출용 실행 묶음은 https(`https://localhost`)라 묶음 compose가 `true`로 넣고 `CORS_ALLOWED_ORIGINS`도 `https://localhost`로 넣음
 

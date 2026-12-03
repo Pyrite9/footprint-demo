@@ -7,6 +7,8 @@ import com.footprint.backend.exception.NotFoundException;
 import com.footprint.backend.repository.ConfirmationRepository;
 import com.footprint.backend.repository.ContributionRepository;
 import com.footprint.backend.repository.DeliverableRepository;
+import com.footprint.backend.repository.ReportPartRepository;
+import com.footprint.backend.repository.ReportPartVersionRepository;
 import com.footprint.backend.repository.TeamMemberRepository;
 import com.footprint.backend.repository.TeamRepository;
 import org.springframework.stereotype.Service;
@@ -24,18 +26,23 @@ public class EvidenceService {
     private final DeliverableRepository deliverableRepository;
     private final ContributionRepository contributionRepository;
     private final ConfirmationRepository confirmationRepository;
+    private final ReportPartRepository reportPartRepository;
+    private final ReportPartVersionRepository reportPartVersionRepository;
     private final TeamAccessChecker teamAccessChecker;
     private final AssignmentPhaseChecker assignmentPhaseChecker;
 
     public EvidenceService(TeamRepository teamRepository, TeamMemberRepository teamMemberRepository,
                            DeliverableRepository deliverableRepository, ContributionRepository contributionRepository,
-                           ConfirmationRepository confirmationRepository, TeamAccessChecker teamAccessChecker,
+                           ConfirmationRepository confirmationRepository, ReportPartRepository reportPartRepository,
+                           ReportPartVersionRepository reportPartVersionRepository, TeamAccessChecker teamAccessChecker,
                            AssignmentPhaseChecker assignmentPhaseChecker) {
         this.teamRepository = teamRepository;
         this.teamMemberRepository = teamMemberRepository;
         this.deliverableRepository = deliverableRepository;
         this.contributionRepository = contributionRepository;
         this.confirmationRepository = confirmationRepository;
+        this.reportPartRepository = reportPartRepository;
+        this.reportPartVersionRepository = reportPartVersionRepository;
         this.teamAccessChecker = teamAccessChecker;
         this.assignmentPhaseChecker = assignmentPhaseChecker;
     }
@@ -61,6 +68,8 @@ public class EvidenceService {
                 deliverableRepository.findByTeamMemberIdOrderByIdDesc(target.getId()),
                 contributionRepository.findByAssigneeIdOrderByIdDesc(target.getId()),
                 receivedConfirmations,
-                confirmationRepository.findByConfirmerIdOrderByIdDesc(target.getId()));
+                confirmationRepository.findByConfirmerIdOrderByIdDesc(target.getId()),
+                reportPartRepository.findByAssigneeIdOrderByIdDesc(target.getId()),
+                reportPartVersionRepository.findByPartAssigneeIdOrderByIdDesc(target.getId()));
     }
 }

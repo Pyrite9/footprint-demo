@@ -49,10 +49,14 @@
     {"id": 1, "teamId": 1, "assigneeId": 3, "title": "회의록 정리", "createdAt": "2026-10-25T09:00:00", "reportMemo": null, "reportedAt": null, "canceledAt": null},
     {"id": 2, "teamId": 3, "assigneeId": 12, "title": "자료 취합", "createdAt": "2026-10-25T09:00:00", "reportMemo": "자료를 모아 조 공유 폴더에 올렸습니다.", "reportedAt": "2026-10-25T09:00:00", "canceledAt": null}
   ],
+  "reports": [],
+  "reportParts": [],
+  "reportPartVersions": [],
   "confirmations": [
     {"id": 1, "confirmerId": 11, "deliverableId": 3, "contributionId": null, "confirmedAt": "2026-10-25T09:00:00", "canceledAt": null},
     {"id": 2, "confirmerId": 13, "deliverableId": null, "contributionId": 2, "confirmedAt": "2026-10-25T09:00:00", "canceledAt": null}
   ],
+  "comments": [],
   "notifications": [
     {"id": 1, "recipientId": 4, "type": "CONTRIBUTION_ASSIGNED", "message": "[발자국 데모 과제 1조] 기여 항목 \"회의록 정리\"의 담당이 되었습니다.", "teamId": 1, "createdAt": "2026-10-25T09:00:00", "readAt": null},
     {"id": 2, "recipientId": 2, "type": "CONTRIBUTION_REPORTED", "message": "[발자국 평가 단계 과제 1조] 이서연 님이 기여 항목 \"자료 취합\" 완료 보고를 올렸습니다.", "teamId": 3, "createdAt": "2026-10-25T09:00:00", "readAt": null},

@@ -6,6 +6,9 @@ import com.footprint.backend.repository.ConfirmationRepository;
 import com.footprint.backend.repository.ContributionRepository;
 import com.footprint.backend.repository.DeliverableRepository;
 import com.footprint.backend.repository.LeaderHistoryRepository;
+import com.footprint.backend.repository.ReportPartRepository;
+import com.footprint.backend.repository.ReportPartVersionRepository;
+import com.footprint.backend.repository.ReportRepository;
 import com.footprint.backend.repository.RoleHistoryRepository;
 import com.footprint.backend.repository.TeamMemberRepository;
 import com.footprint.backend.repository.TeamRepository;
@@ -22,12 +25,17 @@ public class RecordService {
     private final DeliverableRepository deliverableRepository;
     private final ContributionRepository contributionRepository;
     private final ConfirmationRepository confirmationRepository;
+    private final ReportRepository reportRepository;
+    private final ReportPartRepository reportPartRepository;
+    private final ReportPartVersionRepository reportPartVersionRepository;
     private final TeamAccessChecker teamAccessChecker;
 
     public RecordService(TeamRepository teamRepository, TeamMemberRepository teamMemberRepository,
                          RoleHistoryRepository roleHistoryRepository, LeaderHistoryRepository leaderHistoryRepository,
                          DeliverableRepository deliverableRepository, ContributionRepository contributionRepository,
-                         ConfirmationRepository confirmationRepository, TeamAccessChecker teamAccessChecker) {
+                         ConfirmationRepository confirmationRepository, ReportRepository reportRepository,
+                         ReportPartRepository reportPartRepository, ReportPartVersionRepository reportPartVersionRepository,
+                         TeamAccessChecker teamAccessChecker) {
         this.teamRepository = teamRepository;
         this.teamMemberRepository = teamMemberRepository;
         this.roleHistoryRepository = roleHistoryRepository;
@@ -35,6 +43,9 @@ public class RecordService {
         this.deliverableRepository = deliverableRepository;
         this.contributionRepository = contributionRepository;
         this.confirmationRepository = confirmationRepository;
+        this.reportRepository = reportRepository;
+        this.reportPartRepository = reportPartRepository;
+        this.reportPartVersionRepository = reportPartVersionRepository;
         this.teamAccessChecker = teamAccessChecker;
     }
 
@@ -49,6 +60,9 @@ public class RecordService {
                 leaderHistoryRepository.findByTeamIdOrderByIdDesc(teamId),
                 confirmationRepository.findByConfirmerTeamIdOrderByIdDesc(teamId),
                 contributionRepository.findByTeamIdOrderByIdDesc(teamId),
+                reportRepository.findByTeamIdOrderByIdDesc(teamId),
+                reportPartRepository.findByReportTeamIdOrderByIdDesc(teamId),
+                reportPartVersionRepository.findByPartReportTeamIdOrderByIdDesc(teamId),
                 deliverableRepository.findByTeamMemberTeamIdOrderByIdDesc(teamId),
                 teamMemberRepository.findByTeamIdOrderByIdAsc(teamId),
                 roleHistoryRepository.findByTeamMemberTeamIdOrderByIdDesc(teamId));

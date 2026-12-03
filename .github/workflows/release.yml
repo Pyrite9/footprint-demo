@@ -1,0 +1,62 @@
+# main에 merge 될 때마다 제출용 실행 묶음을 만들어 GitHub Release에 붙입니다(X-15, CD).
+# 서버에 배포하지는 않습니다. 결과물은 Docker로 내 컴퓨터에서 켜는 실행 묶음입니다(docs/bundle.md).
+# 묶음을 만드는 일은 관리자 PC에서 쓰는 infra/bundle/make-bundle.ps1을 그대로 실행합니다. 만드는 방법을 두 벌로 두지 않으려는 것입니다.
+# 테스트는 여기서 돌리지 않습니다. main에는 PR로만 넣고, PR에서 CI(ci.yml)가 통과해야 합니다.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  # GitHub의 Actions 화면에서 사람이 직접 눌러 실행할 수 있게 합니다. main에서만 실행됩니다(아래 if).
+  workflow_dispatch:
+
+# Release와 tag를 만들려면 저장소에 쓰는 권한이 필요합니다. 다른 권한은 주지 않습니다.
+permissions:
+  contents: write
+
+# 두 merge가 잇달아 들어와도 한 번에 하나씩 만듭니다. 앞의 것을 취소하지 않고 기다립니다.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 묶음 버전은 "날짜-실행 번호"입니다(예: 2026.12.11-7). 하루에 여러 번 merge 해도 겹치지 않습니다.
+      # 날짜는 한국 시간입니다. $GITHUB_ENV에 적으면 뒤 단계가 환경 변수 BUNDLE_VERSION으로 읽습니다.
+      - name: Set bundle version
+        run: echo "BUNDLE_VERSION=$(TZ=Asia/Seoul date +%Y.%m.%d)-${{ github.run_number }}" >> "$GITHUB_ENV"
+
+      # GitHub의 Ubuntu runner에는 Docker와 PowerShell(pwsh)이 들어 있습니다.
+      # -NoCache: 이전 빌드 결과 없이 처음부터 만듭니다. 저장소만으로 빌드되는지 함께 확인됩니다.
+      - name: Build bundle
+        shell: pwsh
+        run: ./infra/bundle/make-bundle.ps1 -Version $env:BUNDLE_VERSION -NoCache
+
+      # 폴더를 zip 하나로 묶습니다. Release에는 파일만 붙일 수 있습니다.
+      # 인터넷에서 받은 mkcert에는 실행 권한이 없어서 붙여 둡니다(macOS·Linux에서 start.sh가 씀).
+      - name: Zip bundle
+        working-directory: infra/bundle/out
+        run: |
+          chmod +x footprint-demo/*.sh footprint-demo/backup/*.sh footprint-demo/tools/mkcert-*
+          zip -r -q "footprint-demo-$BUNDLE_VERSION.zip" footprint-demo
+          sha256sum "footprint-demo-$BUNDLE_VERSION.zip" > "footprint-demo-$BUNDLE_VERSION.zip.sha256"
+          ls -lh
+
+      # tag v<버전>을 이 commit에 만들고 Release를 엽니다. gh는 runner에 들어 있는 GitHub CLI입니다.
+      # --generate-notes: 지난 Release 뒤에 merge 된 PR 목록을 GitHub가 본문에 적습니다.
+      - name: Create GitHub Release
+        working-directory: infra/bundle/out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$BUNDLE_VERSION" \
+            "footprint-demo-$BUNDLE_VERSION.zip" \
+            "footprint-demo-$BUNDLE_VERSION.zip.sha256" \
+            --target "$GITHUB_SHA" \
+            --title "발자국 실행 묶음 $BUNDLE_VERSION" \
+            --generate-notes
