@@ -9,7 +9,7 @@
 **남은 일 한눈에 (2026.11.23)** — 1절 구현 순서 23번까지는 모두 만듦. 2026.11.23에 멘토링 과제로 24~27번을 더함(24~27번 모두 됨)
 
 - 관리자가 할 일
-  - X-15 CD(2026.12.03): Release 실행은 끝까지 돎(`v2026.12.03-1`). 남은 것은 Release의 zip을 받아 풀어서 start가 되는지 보는 것임(`docs/bundle.md` "GitHub Release로 만들기")
+  - X-15 CD(2026.12.03): Release 실행은 끝까지 돎(`v2026.12.03-1`). Release의 zip을 받아 Windows에서 켜지는 것도 봄. 남은 것은 `https://localhost`를 브라우저로 열어 화면을 보는 것과 Docker가 처음인 PC에서 켜 보는 것임(`docs/bundle.md` "GitHub Release로 만들기")
   - X-16 유지보수(2026.12.02): 저장소 안에서 할 수 있는 것은 됨(`docs/handover.md`, `.github/dependabot.yml`, `.github/CODEOWNERS`). 남은 것은 GitHub와 Google Cloud에서 관리자가 하는 일임: 저장소·Google Cloud 소유를 조직으로 옮길지 정함, `main`·`dev` branch 보호 설정, Dependabot alerts 켜기, 조원 한 명이 도움 없이 켜고 PR 하나를 넣어 보는 확인(`docs/handover.md` "넘겨받았는지 확인하는 법")
   - 구글 로그인 동의 화면: Google Cloud 콘솔에서 "테스트 중"이면 쓸 계정을 테스트 사용자로 넣거나 "프로덕션"으로 게시함(4절)
   - 개인정보 고지 문구와 보관 기간: 학교·담당 교수 확인 뒤 `frontend/src/constants/privacyNotice.js`만 고침(3절)
@@ -66,7 +66,7 @@
 | 32-2 | X-14-2 | **됨(2026.12.01).** 기록별 스레드 댓글. 산출물, 기여 항목, 보고서 파트마다 댓글을 닮 | 댓글 등록 3개, 댓글 목록 3개 |
 | 32-3 | X-14-3 | **됨(2026.12.01).** @멘션. 댓글에서 부른 조원에게 화면 안 알림 | 없음. 댓글 등록 3개에 `mentionTeamMemberIds`, 댓글 응답에 `mentions`를 더함 |
 | 33 | X-11 | **됨(2026.12.02).** 로컬 LLM으로 합본의 문체·맞춤법 정리. 고친 글은 저장하지 않음 | AI 상태 1개, 파트 다듬기 1개 |
-| 34 | X-15 | **됨(2026.12.03 GitHub에서 처음 돎).** CD. `main` merge 때 실행 묶음을 GitHub Release에 붙이는 workflow. Release의 zip을 받아 켜 보는 확인이 남음 | 없음 |
+| 34 | X-15 | **됨(2026.12.03 GitHub에서 처음 돎).** CD. `main` merge 때 실행 묶음을 GitHub Release에 붙이는 workflow. Release의 zip을 받아 Windows에서 켜지는 것까지 봄. 브라우저 화면 확인이 남음 | 없음 |
 | 35 | X-16 | **저장소 안의 것은 됨(2026.12.02).** 인수인계 문서, Dependabot, CODEOWNERS. 소유 옮기기·branch 보호·조원 확인은 관리자가 할 일로 남음 | 없음 |
 
 - 더할 API의 주소는 `docs/api-draft.md`의 "완성 범위에서 더할 API"에 있음
@@ -235,7 +235,7 @@
 - **X-15 CD** — 관리자 결정(2026.11.25): GitHub Release까지만 함. 서버 배포는 하지 않음(3절 "결과물 제출 형태" 그대로)
   - 추천안: `main`에 merge되면 Actions가 이미지를 만들고 실행 묶음을 GitHub Release에 붙임. `make-bundle.ps1`은 ubuntu runner의 `pwsh`로 돌림. 묶음 크기가 Release 파일 상한(2GB)을 넘는지 만들 때 확인함
   - 2026.12.02: `.github/workflows/release.yml`을 만들고 `make-bundle.ps1`의 경로 구분자를 `/`로 고침. 이미지를 GHCR에 올리지는 않음(묶음에 이미지 tar가 들어 있음). push 하지 않아 GitHub에서 돌려 보지 않음
-  - 2026.12.03: `main`에 들어가(PR #11) 처음 돌았고 여섯 단계가 모두 성공함. Release `v2026.12.03-1`에 zip(약 505MB)과 SHA-256 파일이 붙음. zip을 받아 켜 보지는 않음
+  - 2026.12.03: `main`에 들어가(PR #11) 처음 돌았고 여섯 단계가 모두 성공함. Release `v2026.12.03-1`에 zip(약 505MB)과 SHA-256 파일이 붙음. 같은 날 zip을 받아 관리자 Windows PC에서 start로 켬. 컨테이너 5개가 healthy, 시작 계정 로그인과 조회가 됨. 브라우저 화면은 보지 못함(이 PC에 mkcert 로컬 인증 기관이 신뢰 목록에 없었음)
 
 ### 늘어나는 데이터
 

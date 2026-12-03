@@ -3393,3 +3393,29 @@ Claude Code가 단위 업무 하나를 끝낼 때마다 오늘 날짜 아래에 
   - 앞으로 `main`에 merge 할 때마다 Release가 하나씩 생김. public 저장소라 zip은 누구나 받음. 비밀값은 묶음에 없고 start가 켤 때 만듦
   - origin의 작업 branch 10개와 `dev`는 지우지 않음
 - 내가 채운 가정: 두 PR의 제목과 본문, merge commit 메시지는 GitHub 기본값
+
+## 2026.12.03 X-15 CD — Release의 zip을 받아 Windows에서 켬
+
+- 무엇: Release `v2026.12.03-1`의 zip을 관리자 Windows PC에 받아 풀고 `start.ps1`로 켜서 확인함. 그 결과를 문서에 적음. 코드와 workflow 파일은 바뀌지 않음
+- 결정:
+  - 이 PC에 이전 묶음(2026.11.23)의 volume `footprint-bundle_postgres-data`가 있었음. 선택지: reset으로 지우고 처음부터 켬(관리자가 켜 본 데이터가 지워짐), 이전 묶음 폴더의 `.env`와 `certs`를 새 폴더로 복사해 켬(고름. 지우는 것이 없고, 새 Release로 바꿀 때 실제로 하게 되는 일임)
+  - 그래서 `.env`와 인증서를 새로 만드는 처음 켜기는 이 zip으로 확인하지 못함. 그 부분의 스크립트는 2026.11.23 묶음과 같음
+  - `mkcert -install`은 돌리지 않음. 이 PC의 신뢰 목록을 바꾸는 일이라 관리자가 직접 할 일로 둠
+  - 받은 `.env`에 `LLM_BASE_URL`, `LLM_MODEL` 두 줄을 더해 켬. 묶음 안에서 Ollama가 닿는지 보려는 것임(2026.12.02에 확인하지 않은 것)
+- 만든·고친 파일: `TODO.md`(X-15 상태), `docs/bundle.md`("GitHub Release로 만들기"의 확인 상태), `README.md`(X-15 줄)
+- 확인:
+  - zip의 SHA-256이 Release의 `.sha256` 파일과 같고, 묶음 안 `SHA256SUMS.txt`의 파일이 모두 맞음
+  - `start.ps1`이 이미지를 넣고 컨테이너 5개를 healthy로 켬. Ubuntu runner에서 만든 묶음이 Windows에서 켜짐
+  - 이전 묶음의 데이터에 Flyway가 migration 6개를 적용해 V9가 됨
+  - `GET /actuator/health`가 UP, `http://localhost`가 302로 `https://localhost`로 감
+  - 시작 계정(교수)으로 `POST /auth/login`이 되고 `Set-Cookie`에 `Secure`, `HttpOnly`, `SameSite=Strict`가 붙음. `GET /members/me`, `/assignments`, `/notifications`가 200
+  - compose 네트워크 안에서 화면 컨테이너가 `index.html`을 주고 `/api/actuator/health`를 백엔드로 넘김
+  - 백엔드 컨테이너에서 `http://host.docker.internal:11434/v1/models`가 200(Ollama가 닿음)
+- 확인하지 않은 것:
+  - `https://localhost`를 브라우저로 열어 화면에서 로그인하는 것. 이 PC는 mkcert 로컬 인증 기관이 Windows 신뢰 목록(현재 사용자)에 없어서 인증서 경고가 남. 복사해 온 인증서는 2026.11.23에 만든 것이고 Release와 무관함
+  - 묶음 안에서 AI 문체·맞춤법 정리를 끝까지 부르는 것. 이전 데이터에 보고서 파트가 없고, 지울 수 없는 기록을 관리자의 데이터에 더하지 않으려고 Ollama가 닿는 것까지만 봄
+  - `.env`와 인증서를 새로 만드는 처음 켜기, macOS·Linux에서 켜는 것, Docker가 처음인 PC에서 켜는 것
+- 관리자가 읽을 때 볼 곳:
+  - 새 Release로 바꿀 때는 이전 묶음 폴더의 `.env`와 `certs`를 새 폴더로 옮겨야 함. volume은 있는데 `.env`가 없으면 start가 멈춤(`docs/bundle.md`)
+  - 확인에 쓴 묶음 폴더는 저장소 밖 임시 폴더에 있음. 다시 켜면 볼 수 없게 지워질 수 있는 자리임
+- 내가 채운 가정: 화면 확인을 인증서 검사를 끄는 방법으로 대신하지 않음
