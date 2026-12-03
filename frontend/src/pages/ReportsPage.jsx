@@ -165,6 +165,8 @@ function ReportsPage() {
 
     // 보고서를 고릅니다. 이전 보고서의 파트와 오른쪽 상세는 닫습니다.
     function handleSelectReport(reportId) {
+        // 이미 고른 보고서를 다시 누르면 아무것도 하지 않습니다. 파트를 비우면 번호가 그대로라 다시 불러오지 않기 때문입니다.
+        if (reportId === selectedReportId) return
         setActionError(null)
         setSelectedReportId(reportId)
         setParts([])
