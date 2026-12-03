@@ -82,6 +82,8 @@ function TeamMembersPage() {
 
     // 조원을 오른쪽 상세에 엽니다. 이전 조원의 입력값과 이력은 지웁니다.
     function handleSelect(teamMemberId) {
+        // 이미 연 조원을 다시 누르면 아무것도 하지 않습니다. 이력을 비우면 번호가 그대로라 다시 불러오지 않기 때문입니다.
+        if (teamMemberId === selectedId) return
         setActionError(null)
         setSelectedId(teamMemberId)
         setRoleHistories([])
