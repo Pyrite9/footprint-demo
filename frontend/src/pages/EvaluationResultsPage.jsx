@@ -123,6 +123,9 @@ function EvaluationResultsPage() {
 
     // 결과를 볼 조원을 바꿉니다. 이전 조원의 근거가 잠깐이라도 보이지 않게 지웁니다.
     function handleSelectTarget(targetId) {
+        // 이미 고른 조원을 다시 누르면 아무것도 하지 않습니다. 근거를 비우면 번호가 그대로라 다시 불러오지 않기 때문입니다.
+        // 처음에는 고른 번호가 없어도(null) 첫 조원이 골라져 있으므로, 번호가 아니라 지금 고른 조원과 견줍니다.
+        if (targetId === selectedTarget.id) return
         setSelectedTargetId(targetId)
         setEvidence(null)
         setEvidenceError(null)
