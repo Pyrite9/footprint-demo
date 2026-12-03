@@ -3369,3 +3369,27 @@ Claude Code가 단위 업무 하나를 끝낼 때마다 오늘 날짜 아래에 
   - `release.yml`의 `permissions: contents: write`(Release와 tag를 만드는 권한), `concurrency`(한 번에 하나씩), `$GITHUB_ENV`(단계 사이에 값을 넘기는 법)
   - 다음에 묶음을 직접 만들 때 `infra/bundle/out/footprint-demo/.env`가 지워짐. 그 묶음을 켜 둔 적이 있으면 volume의 PostgreSQL 비밀번호와 어긋나므로 먼저 reset 하거나 `.env`를 따로 둘 것(`docs/bundle.md`)
 - 내가 채운 가정: 버전 모양, zip 이름 `footprint-demo-<버전>.zip`, Release 제목 "발자국 실행 묶음 <버전>", 본문은 GitHub가 PR 목록으로 채움(`--generate-notes`), `workflow_dispatch`로 손으로도 실행
+
+## 2026.12.03 X-15 CD — release workflow가 GitHub에서 처음 돎
+
+- 무엇: 쌓인 작업 branch를 `dev`와 `main`에 넣었고, `main`에 들어간 `release.yml`이 처음 돌아 Release가 만들어짐. 그 결과를 문서에 적음. 코드, API, 스키마, workflow 파일은 바뀌지 않음
+- 결정:
+  - 작업 branch 10개를 PR 하나로 `dev`에 넣음(2026.12.03 관리자 결정 "PR 하나로 해"). 선택지: 단위마다 PR 열 개(단위별 기록이 남지만 PR마다 CI를 기다림), 마지막 branch 하나만 PR(고름. branch가 차례로 쌓여 있어 한 번에 들어감)
+  - merge 방식은 두 PR 모두 merge commit. squash나 rebase는 쌓인 branch의 commit을 바꿔서 쓰지 않음
+  - PR 열기와 merge를 AI가 관리자의 Chrome에서 함(2026.12.03 관리자 지시). `CLAUDE.md` "작업 방식"의 "AI는 PR을 만들지도 merge 하지도 않고"와 다르지만 이번 지시에 한한 것이라 규칙 문장은 고치지 않음
+- 한 일:
+  - PR #10 `feat/release-workflow` → `dev`(commit 10개, 파일 104개). merge commit `dac5d1b`
+  - PR #11 `dev` → `main`(commit 13개, 파일 114개). merge commit `817b4ff`
+  - Release `v2026.12.03-1` "발자국 실행 묶음 2026.12.03-1". 붙은 파일은 `footprint-demo-2026.12.03-1.zip`(약 505MB)과 `.sha256`
+- 만든·고친 파일: `TODO.md`(X-15 상태), `docs/bundle.md`("GitHub Release로 만들기"의 확인 상태), `README.md`(X-15 줄)
+- 확인:
+  - 두 PR의 CI(backend, frontend)와 merge 뒤 `dev`, `main`의 CI가 통과함
+  - Release 실행의 여섯 단계(checkout, 버전 정하기, 묶음 만들기, zip, Release 만들기)가 모두 성공함. 2026.12.02에 "확인하지 않은 것"으로 적은 것 가운데 YAML 문법, Linux의 `pwsh`에서 `make-bundle.ps1` 실행, runner의 `docker save --platform`, zip 크기, Release 만들기가 이것으로 확인됨
+- 확인하지 않은 것:
+  - Release의 zip을 받아 풀어서 start가 되는지. Ubuntu runner에서 만든 묶음을 Windows에서 켜 본 적이 없음
+  - 고친 `make-bundle.ps1`을 Windows에서 끝까지 돌리지 않음(2026.12.02와 같음)
+  - Dependabot이 `dev`로 PR을 여는지
+- 관리자가 읽을 때 볼 곳:
+  - 앞으로 `main`에 merge 할 때마다 Release가 하나씩 생김. public 저장소라 zip은 누구나 받음. 비밀값은 묶음에 없고 start가 켤 때 만듦
+  - origin의 작업 branch 10개와 `dev`는 지우지 않음
+- 내가 채운 가정: 두 PR의 제목과 본문, merge commit 메시지는 GitHub 기본값

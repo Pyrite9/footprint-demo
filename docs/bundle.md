@@ -97,7 +97,7 @@
 - mkcert는 처음 한 번만 인터넷에서 받아 `infra/bundle/cache/mkcert/`(`.gitignore`)에 둠. SHA-256이 스크립트의 고정값과 다르면 그 파일을 지우고 멈춤. mkcert 판을 바꾸면 `$mkcertVersion`과 고정값 4개를 함께 바꾸고 cache를 지움
 - 결과 폴더 `infra/bundle/out/`는 `.gitignore`에 있음. 이미지 tar가 들어 있어 저장소에 올리지 않음
 - commit 하지 않은 변경이 있으면 `VERSION.txt`의 commit 줄에 "(commit 하지 않은 변경 포함)"이 붙음. 제출용 묶음은 commit 한 뒤에 만듦
-- macOS·Linux용 만들기 스크립트(bash)는 두지 않음. 묶음은 관리자 Windows PC에서 한 번 만들고, 같은 일을 두 벌로 고치는 비용이 큼. PowerShell 7(`pwsh`)에서 돌 수 있게 썼으나 실제로 돌려 보지 않음
+- macOS·Linux용 만들기 스크립트(bash)는 두지 않음. 묶음은 관리자 Windows PC에서 한 번 만들고, 같은 일을 두 벌로 고치는 비용이 큼. PowerShell 7(`pwsh`)에서 돌 수 있게 썼고, Linux의 `pwsh`에서는 GitHub Actions가 돌림(아래 "GitHub Release로 만들기"). macOS에서는 돌려 보지 않음
 
 ## GitHub Release로 만들기 (X-15, 2026.12.02)
 
@@ -108,7 +108,8 @@
 - Actions 화면에서 "Run workflow"로 직접 실행할 수도 있음. `main`에서만 돎
 - 테스트는 이 workflow에서 돌리지 않음. `main`에는 PR로만 넣고 PR에서 CI(`ci.yml`)가 통과해야 함. `main` branch 보호가 꺼져 있으면 테스트가 깨진 코드로도 Release가 만들어짐(`docs/handover.md` "branch 보호")
 - 이 저장소는 public이라 Release의 zip도 누구나 받음. 묶음에는 비밀값이 없음(첫 start가 받는 PC에서 만듦). 시연용 시작 계정은 저장소에 이미 공개된 것임
-- **아직 GitHub에서 돌려 보지 않음**(2026.12.02 파일만 만듦). 처음 `main`에 들어갈 때 확인할 것: Linux의 `pwsh`에서 `make-bundle.ps1`이 끝까지 도는지, `docker save --platform`이 runner의 Docker에서 되는지, zip 크기가 Release 파일 상한(2GB) 아래인지(관리자 PC에서 만든 묶음 폴더는 약 500MB), zip을 풀어 start가 되는지
+- **GitHub에서 처음 돎(2026.12.03)**. `main`에 들어간 첫 실행에서 여섯 단계가 모두 성공하고 Release `v2026.12.03-1`이 만들어짐. 확인된 것: Linux의 `pwsh`에서 `make-bundle.ps1`이 끝까지 돎, runner의 Docker에서 `docker save --platform`이 됨, zip이 약 505MB로 Release 파일 상한(2GB) 아래임
+- **아직 확인하지 않은 것**: Release의 zip을 받아 풀어서 start가 되는지. Ubuntu runner에서 만든 묶음을 Windows에서 켜 본 적이 없음
 - 제출용 USB 묶음은 지금처럼 관리자 PC에서 만들어도 됨. 두 방법은 같은 스크립트를 씀
 
 ## USB에 담기
