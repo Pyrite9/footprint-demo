@@ -24,7 +24,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # 묶음 버전은 "날짜-실행 번호"입니다(예: 2026.12.11-7). 하루에 여러 번 merge 해도 겹치지 않습니다.
       # 날짜는 한국 시간입니다. $GITHUB_ENV에 적으면 뒤 단계가 환경 변수 BUNDLE_VERSION으로 읽습니다.
