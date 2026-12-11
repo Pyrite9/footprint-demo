@@ -13,6 +13,7 @@
 
 - 사이트마다 화면, 백엔드, PostgreSQL, MinIO가 따로 있음. 한 사이트에서 만든 기록은 다른 사이트에 없음
 - 두 사이트 모두 개발 설정(시작 데이터, 이메일·비밀번호 로그인)으로 켜짐. 시작 계정은 `professor@example.com / pass1234`
+- 두 사이트 모두 AI 문체·맞춤법 정리(X-11)가 켜짐. 이 PC의 Ollama(`http://host.docker.internal:11434/v1`)와 모델 `footprint-gemma`를 씀. 두 사이트가 같은 Ollama를 함께 씀(아래 "AI 문체·맞춤법 정리")
 
 ## 구조
 
@@ -68,6 +69,20 @@
   - 실행 묶음을 이 PC에서 켠 적이 있으면 로컬 인증 기관이 이미 들어 있어서 확인 창이 다시 뜨지 않음
 - **새 코드를 반영하려면 start를 다시 실행함**. GitHub에서 merge 된 PR이 `main`, `dev`에 들어오면 다시 받아서 다시 빌드함. 켜 둔 채로 저절로 바뀌지 않음
 
+## AI 문체·맞춤법 정리
+
+- `site.yml`의 백엔드에 `LLM_BASE_URL`, `LLM_MODEL` 두 줄과 `extra_hosts`(`host.docker.internal`)가 있음. 실행 묶음의 compose와 같은 방식임
+- 필요한 것: 이 PC에 Ollama가 켜져 있고 `footprint-gemma` 모델이 만들어져 있음. 만드는 법은 `backend/README.md` "AI 문체·맞춤법 정리 켜기"
+  - 확인: `ollama list`에 `footprint-gemma:latest`가 있음
+- start는 Ollama가 켜져 있는지 보지 않음. 꺼져 있으면 사이트는 켜지고, 버튼을 누르면 500 `AI가 응답하지 않았습니다`가 나옴
+- 값을 환경 변수로 받지 않고 `site.yml`에 적어 둠. 개발용 백엔드를 켜려고 넣어 둔 `LLM_BASE_URL=http://localhost:11434/v1`이 사이트에 섞이면 컨테이너가 자기 자신을 불러서 실패하기 때문임
+- 끄려면 `site.yml`에서 `LLM_BASE_URL`, `LLM_MODEL` 두 줄을 지우고 start를 다시 실행함. 다른 기능은 그대로임
+- 확인하는 법
+  - 조원 계정(예: `student01@example.com / pass1234`)으로 로그인 → 보고서 → 파트를 열고 글을 저장 → "합본 보기" → "AI로 문체·맞춤법 정리"
+  - 교수 계정은 이 버튼을 부르면 403임(조원만 부름)
+  - 시작 데이터에는 보고서가 없음. 확인하려고 만든 보고서와 파트, 판은 지울 수 없어서 그 사이트 데이터에 남음
+- Ollama는 5분 동안 쓰지 않으면 모델을 GPU에서 내림. 내린 뒤 첫 호출은 모델을 다시 올리느라 더 걸림. 시연 직전에 한 번 불러 두면 빠름
+
 ## 끄는 법
 
 - 저장소 맨 위에서
@@ -114,7 +129,11 @@
 
 - **proxy가 켜지지 않음, 포트 오류** — 443이나 80을 다른 프로그램이 씀. 실행 묶음(`docker ps`에 `footprint-bundle-proxy`)이나 IIS를 끈 뒤 start를 다시 실행함
 - **proxy가 켜졌다가 바로 꺼짐, 로그에 `host not found in upstream`** — 사이트 하나가 켜지지 않은 것임. `docker ps`로 `footprint-main-frontend`, `footprint-dev-frontend`가 있는지 보고 start를 다시 실행함. 로그는 `docker logs footprint-sites-proxy --tail 100`
-- **브라우저에 "연결이 비공개로 설정되어 있지 않습니다"** — 로컬 인증 기관이 신뢰 목록에 들어가지 않음. `infra/sites/certs/`를 지우고 start를 다시 실행해서 확인 창에서 "예"를 누름
+- **브라우저에 "연결이 비공개로 설정되어 있지 않습니다"(`ERR_CERT_AUTHORITY_INVALID`)** — 로컬 인증 기관이 신뢰 목록에 없음. start는 `infra/sites/certs/`에 인증서가 없을 때만 인증 기관을 넣어서, 인증서가 남아 있는데 인증 기관만 빠지면 이렇게 됨(2026.12.11에 이 PC에서 겪음)
+  - 인증서는 그대로 두고 인증 기관만 다시 넣음. 저장소 맨 위에서 `.\infra\bundle\cache\mkcert\mkcert-windows-amd64.exe -install`(macOS·Linux는 `mkcert -install`)을 실행하고 Windows 보안 경고 창에서 "예"를 누름
+  - 들어갔는지: PowerShell에서 `Get-ChildItem Cert:\CurrentUser\Root | Where-Object Subject -like "*mkcert*"`가 한 줄을 보여 줌
+- **Windows의 `curl.exe`가 exit 35로 실패함** — Windows의 TLS(schannel)가 인증서의 폐기 목록을 확인하려다 실패한 것임. mkcert 인증서에는 폐기 목록 주소가 없음. `curl.exe --ssl-no-revoke -sI https://dev.footprint.localhost`로 부름. 브라우저는 상관없음
+- **AI 정리 버튼이 500 `AI가 응답하지 않았습니다`** — Ollama가 꺼져 있거나 `footprint-gemma`가 없음. `ollama list`로 확인함. 사이트를 다시 켤 필요는 없음
 - **502 Bad Gateway** — 사이트를 따로 다시 켜서 proxy가 이전 주소를 들고 있음. start를 다시 실행함(proxy를 새로 만듦)
 - **사이트가 켜지지 않음(`--wait` 실패)** — `docker logs footprint-<branch>-backend --tail 100`. 그 branch의 코드가 빌드되지 않거나 migration이 실패한 것일 수 있음
 - **"origin/dev 가 이 PC에 없습니다"** — 인터넷 없이 처음 켠 것임. 인터넷에 연결한 뒤 다시 실행함

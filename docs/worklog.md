@@ -3458,3 +3458,27 @@ Claude Code가 단위 업무 하나를 끝낼 때마다 오늘 날짜 아래에 
 - 확인하지 않은 것: 근거 패널의 기록 고르기(`handleSelectRecord`)는 누를 때마다 새 객체를 만들어서 다시 불러옴. 코드로만 읽었고 문제가 없다고 봄
 - 관리자가 읽을 때 볼 곳: `selectedTarget`은 state가 아니라 계산한 값임(`find(...) ?? 목록[0]`). 그래서 "지금 화면에 골라진 것"을 알려면 state(`selectedTargetId`)가 아니라 이 값을 봐야 함
 - 내가 채운 가정: 없음(바로 위 항목과 같은 동작)
+
+## 2026.12.11 chore — branch 사이트에서 AI 문체·맞춤법 정리 켜기
+
+- 무엇: branch 사이트(`infra/sites`)의 백엔드에 로컬 LLM 설정을 넣어 두 사이트에서 AI 문체·맞춤법 정리(X-11)가 켜지게 함(2026.12.11 관리자 지시 "site.yml에 LLM 설정 넣고 문서도 고쳐줘"). 멘토 시연 때 dev 사이트에서 켜 보고 그대로 남기려는 것임. API, 스키마, 백엔드·화면 코드는 바뀌지 않음
+- 결정:
+  - 값을 넣는 방식. 선택지: 실행 묶음처럼 환경 변수로 받고 기본값은 비움(꺼짐. 켤 때마다 환경 변수를 넣어야 함), 환경 변수로 받고 기본값을 Ollama로 둠(개발용 백엔드용으로 넣어 둔 `LLM_BASE_URL=http://localhost:11434/v1`이 섞이면 컨테이너가 자기 자신을 부름. PowerShell은 빈 값을 넣으면 변수가 지워져서 환경 변수로 끌 수도 없음), `site.yml`에 값을 적음(고름. 끌 때는 두 줄을 지움)
+  - 값: `LLM_BASE_URL=http://host.docker.internal:11434/v1`, `LLM_MODEL=footprint-gemma`. `backend/README.md` "AI 문체·맞춤법 정리 켜기"와 같은 모델임. `LLM_TIMEOUT_SECONDS`, `LLM_REASONING_EFFORT`는 넣지 않고 `application.yml` 기본값(180초, `none`)을 씀
+  - `extra_hosts`(`host.docker.internal:host-gateway`)를 실행 묶음의 compose와 같게 더함. Docker Desktop은 없어도 되지만 Linux의 Docker는 있어야 함
+  - main, dev 두 사이트 모두 켬. `site.yml`이 하나라서 나눌 수 없고, `origin/main`에도 X-11 코드(`LlmClient`)가 들어 있음
+- 만든·고친 파일: `infra/sites/site.yml`(백엔드 환경 변수 두 줄, `extra_hosts`), `docs/branch-sites.md`("주소" 한 줄, "AI 문체·맞춤법 정리" 절, "자주 막히는 곳" 세 항목)
+- 문서에 더한 막히는 곳(이날 시연 준비 중 겪은 것):
+  - 인증서는 `infra/sites/certs`에 남아 있는데 mkcert 인증 기관이 Windows 신뢰 목록에서 빠져 있었음. start는 인증서가 없을 때만 인증 기관을 넣어서 경고 화면이 뜸. `mkcert -install`만 다시 실행해서 고침. start 스크립트는 고치지 않음
+  - Windows `curl.exe`가 exit 35로 실패함. mkcert 인증서에 폐기 목록 주소가 없어서이고 `--ssl-no-revoke`로 부름
+- 확인(고친 `site.yml`로 `.\infra\sites\start.ps1`을 다시 실행해서):
+  - 두 백엔드 컨테이너의 `LLM_BASE_URL`, `LLM_MODEL`이 위 값이고 `extra_hosts`가 들어감
+  - `GET /ai/status`가 main, dev 모두 `{"enabled":true,"model":"footprint-gemma"}`
+  - dev 사이트에서 1조 조장(student01)이 `POST /report-parts/1/polish`를 불러 200과 고친 글을 받음(모델을 다시 올리는 시간 포함 6초). 교수 계정은 403 `FORBIDDEN`
+  - 그 전에 dev 사이트 화면에서 합본 미리보기의 "AI로 문체·맞춤법 정리"를 눌러 "AI가 다듬은 글" 탭에 고친 글이 나오는 것을 봄
+  - 백엔드·화면 코드를 고치지 않아서 `gradlew build`, `npm run build`, `npm run lint`는 돌리지 않음
+- 확인하지 않은 것: main 사이트에서 다듬기를 끝까지 부르는 것(지울 수 없는 보고서를 main 데이터에 더하지 않으려고 상태 API까지만 봄), macOS·Linux의 `start.sh`로 켜는 것
+- 관리자가 읽을 때 볼 곳:
+  - 확인하려고 dev 사이트 1조에 보고서 "최종 보고서", 파트 "1. 서론", 그 1판을 만듦. 지울 수 없어서 dev 사이트 데이터에 남음
+  - 고친 글이 원문의 "시각과 함께"를 "시간과 함께"로 바꿈. 이 서비스에서 "시각"은 뜻이 있는 말이라 뜻이 달라진 것이고, 화면의 경고 문구("내용이 바뀌었을 수 있으니 원문과 견주어 확인")가 필요한 예시임
+- 내가 채운 가정: 두 사이트 모두 켠 것, 값을 `site.yml`에 적은 것, 확인용 보고서의 제목과 글
